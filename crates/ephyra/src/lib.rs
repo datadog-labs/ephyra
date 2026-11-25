@@ -165,6 +165,8 @@ pub use {
             label,
             measure,
             observe,
+            observe_novelty,
+            observe_novelty_weighted,
             signature,
             target,
         },
