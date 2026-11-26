@@ -119,11 +119,13 @@ pub struct Failure {
     pub iteration: u64,
     /// The shrunk input, when shrinking ran and made progress.
     pub shrunk: Option<Counterexample>,
-    /// Where the original input can be regenerated from
-    /// (`EPHYRA_REPLAY=seed:iteration`). `None` when the input came from
-    /// the targeted phase; then the whole run must be repeated with
-    /// [`Report::seed`].
+    /// Replay point for a drawn input (`EPHYRA_REPLAY=seed:iteration`).
+    /// For a mutation this is `None`. Replay the saved regression or use
+    /// [`seed`](Self::seed) with the original search settings.
     pub replay: Option<ReplayPoint>,
+    /// The seed of the run that found the original input. On replay this
+    /// can differ from [`Report::seed`].
+    pub seed: u64,
     /// Whether the property failed differently when re-run on the same
     /// input. A flaky property cannot be shrunk reliably.
     pub flaky: bool,

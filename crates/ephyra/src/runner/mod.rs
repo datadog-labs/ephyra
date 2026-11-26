@@ -17,6 +17,7 @@ pub mod testable;
 use std::{
     collections::{
         BTreeMap,
+        HashMap,
         HashSet,
     },
     fmt::Debug,
@@ -65,6 +66,7 @@ use self::{
         Naming,
         Skipped,
     },
+    remember::Made,
     shrinking::{
         Found,
         Shrinking,
@@ -92,7 +94,8 @@ pub(crate) use self::{
 /// `EPHYRA_REPLAY`) and any stored regressions for this property are
 /// regenerated and tested. A failing input is shrunk with the generator's
 /// shrinker (see [`Config::shrink`]), remembered in the regressions file,
-/// and reported with the seed and iteration that regenerate it.
+/// and reported with the seed and iteration that regenerate it (the seed of
+/// the search, for a mutant).
 /// Environment overrides (`EPHYRA_*`, see [`config`](crate::config)) are
 /// applied on top of `config`.
 ///
@@ -162,11 +165,13 @@ fn property_name(config: &Config) -> String {
 /// let mut run = Run::new(&config, gens::vec(gens::int(-100i32..=100)), |v: Vec<i32>| {
 ///     v.iter().map(|&x| i64::from(x)).sum::<i64>().abs() < 1_000_000
 /// });
-/// while run.wants_more() {
-///     let Some(input) = run.draw() else { continue };
-///     let tested = run.test(&input);
-///     if tested.passed() {
-///         run.keep(input.value, &tested);
+/// if !run.remembered() {
+///     while run.wants_more() {
+///         let Some(input) = run.draw() else { continue };
+///         let tested = run.test(&input);
+///         if tested.passed() {
+///             run.keep(input.value, &tested);
+///         }
 ///     }
 /// }
 /// let report = run.finish();
@@ -217,10 +222,14 @@ fn property_name(config: &Config) -> String {
 /// assert_eq!(shrunk, ["[3]", "[7]"]);
 /// ```
 ///
-/// A loop is reproducible by seed: all randomness comes from the run, so
-/// the same seed replays the same run. Inputs from `draw` also carry a
-/// [replay point](Input::replay) that regenerates them alone; mutants do
-/// not, so a failure found by mutation is remembered by its rendering.
+/// To replay saved inputs, call [`remembered`](Self::remembered) before
+/// starting the search. Inputs from `draw` carry a [replay point](Input::replay).
+/// For a failing mutant, the runner saves the original draw and the sequence
+/// of mutation iterations. In a custom loop, keep each parent with
+/// [`keep`](Self::keep) or [`keep_always`](Self::keep_always) before testing
+/// another input. The [`loops`](crate::loops) module tracks parents in its
+/// seed pools. If the runner cannot reconstruct the failure, it warns and
+/// gives the seed to repeat the search.
 pub struct Run<G: Gen, P> {
     config: Config,
     generator: G,
@@ -234,6 +243,11 @@ pub struct Run<G: Gen, P> {
     seen: HashSet<u64>,
     generated: u64,
     pool: Pool<G::Value>,
+    /// How the values kept as seeds were made, by the hash of their
+    /// rendering.
+    seeds: HashMap<u64, Made<u64>>,
+    /// The same for the last input tested.
+    tested: Option<(u64, Made<G::Value>)>,
     /// `cover` labels: (times met, times seen) over passing tests.
     covers: BTreeMap<String, (u64, u64)>,
     stats: Stats,
@@ -306,6 +320,8 @@ where
         #[cfg_attr(not(feature = "coverage"), allow(unused_mut))]
         let mut run = Run {
             pool: Pool::new(config.target.pool_size, config.target.energy),
+            seeds: HashMap::new(),
+            tested: None,
             stats: Stats::new(config.report.samples),
             config,
             generator,
@@ -422,7 +438,8 @@ where
         let signature = self.shrinking.as_ref()?.signature.clone();
         let (parent, at) = {
             let found = self.pending.as_ref()?;
-            (found.input.value.clone(), found.derived("branch", self.report.seed))
+            let at = exec::At { seed: self.report.seed, ..found.derived("branch") };
+            (found.input.value.clone(), at)
         };
         let iteration = self.next_iteration();
         let origin = crate::report::Origin::Branch;

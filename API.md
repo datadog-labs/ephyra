@@ -161,10 +161,7 @@ Environment variables (no recompilation):
 | `EPHYRA_REPORT_JSON=path` | Append each report as a JSON line |
 | `EPHYRA_COVERAGE_HTML=dir` | Write the coverage grid page (instrumented builds) |
 
-A failing input is saved to `.ephyra/regressions/<name>.jsonl` under the
-working directory and replayed first next time; a failure at "iteration 0"
-on a rerun may be that replay. Delete the file, or set
-`EPHYRA_REGRESSIONS=0`, after fixing the bug.
+With the default `json` feature, the runner saves reproducible failures to `.ephyra/regressions/<name>.jsonl` and replays them before searching. For a mutation, it saves the original draw and the sequence of mutation iterations. If it cannot reconstruct the input, as with a mutation of a fixture, it warns and skips saving it. Set `EPHYRA_REGRESSIONS=0` to disable saving and replay.
 
 ## Many failures in one run
 
@@ -212,7 +209,7 @@ ephyra: FAILED, property panicked: assertion `left == right` failed: step 4: Get
 
 In code: `report.status` (`Passed`, `Failed`, `GaveUp`, `TimedOut`,
 `Aborted`), `report.passed()`, `report.counterexample()`, `report.failure`
-(`kind`, `message`, `location`, `original`, `shrunk`, `replay`, `flaky`),
+(`kind`, `message`, `location`, `original`, `shrunk`, `replay`, `seed`, `flaky`),
 `report.tests`, `report.iterations`, `report.discarded`, `report.labels`,
 `report.health`, `report.to_json()`.
 
@@ -221,6 +218,7 @@ Health warnings worth acting on (`report.health[i].kind`):
 | Kind | Meaning |
 |---|---|
 | `flaky` | The failure didn't reproduce on a rerun, so it wasn't shrunk: look for state, time or threads |
+| `regressions` | The runner could not save a failure or replay a stored input reliably. Check the warning for the cause. |
 | `shrink_budget` | Shrinking stopped early; raise `config.shrink.max_steps` |
 | `shrinker_panicked` | The shrinker panicked, so a smaller counterexample may exist; `check_shrinker` finds the panic |
 | `signature_panicked`, `mutator_panicked` | `Config::signature`, or the mutator during localization, panicked; the report goes on without it |

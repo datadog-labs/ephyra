@@ -1,0 +1,22 @@
+{
+ "id": "mutation-failure-not-saved",
+ "title": "Failures found by mutation disappear when the next run uses a different seed",
+ "class": "replay-fidelity",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "The runner saved only inputs with a replay point. Mutants need the original draw and the sequence of mutations.",
+ "reported_by": "Bruno Volpato, #74",
+ "fixed_by": "Bruno Volpato, #74",
+ "oracles": [
+  {
+   "target": "test:replay_contract",
+   "name": "a_saved_failure_is_replayed_for_its_own_property_only"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:regressions",
+   "name": "a_failing_mutant_of_the_targeted_phase_is_remembered"
+  }
+ ]
+}

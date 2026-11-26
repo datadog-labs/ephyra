@@ -1,0 +1,14 @@
+diff --git a/crates/ephyra/src/runner/remember.rs b/crates/ephyra/src/runner/remember.rs
+--- a/crates/ephyra/src/runner/remember.rs
++++ b/crates/ephyra/src/runner/remember.rs
+@@ -322,8 +322,8 @@
+         original: &Counterexample,
+         shrunk: Option<&Counterexample>,
+     ) {
+-        if input.point.is_none() && input.origin == Origin::Replay {
+-            return; // A mutant from the file.
++        if input.point.is_none() {
++            return;
+         }
+         let Some((point, mutations)) = self.recipe(input, signature) else {
+             self.report.warn(

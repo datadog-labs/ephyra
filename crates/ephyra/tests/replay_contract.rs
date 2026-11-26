@@ -6,14 +6,13 @@
 //! A failing input is saved under the property's name, and the next run of that property
 //! replays it before random testing. That is what makes a rare failure stay found. Two halves:
 //!
-//! - **The store** (`regressions::save` and `load`): after any sequence of saves under
-//!   any names, and of the edits a file sees outside ephyra (a hand-deleted entry leaves no
-//!   final newline; a stray non-UTF-8 line), `load(name)` returns exactly the entries saved
-//!   under `name`, in order, one per point. Names that differ only in punctuation or in
-//!   non-ASCII letters may share a file but never share entries.
+//! - **The store** (`regressions::save` and `load`) keeps one entry per point for
+//!   unmutated inputs. After a file loses its final newline or gains a non-UTF-8 line,
+//!   `load(name)` still returns the entries saved under `name` in order. Names that
+//!   differ only in punctuation or in non-ASCII letters can share a file.
 //! - **End to end** (`check`): a failure saved by one run is replayed by the next run of the
-//!   same property, not skipped as stale, for every kind of input. A run under another
-//!   name replays nothing.
+//!   same property under a different seed, whether the input was drawn or mutated.
+//!   A run under another name replays nothing.
 //!
 //! See CONTRIBUTING.md, "Bugs: a property for the class, and a regression entry".
 #![cfg(feature = "json")]
@@ -105,6 +104,7 @@ fn a_saved_failure_is_replayed_for_its_own_property_only() {
                         name: name.clone(),
                         seed: *seed,
                         iteration: *iteration,
+                        mutations: vec![],
                         debug: debug.clone(),
                         shrunk: None,
                         created: 0,
@@ -164,18 +164,29 @@ fn a_saved_failure_is_replayed_for_its_own_property_only() {
 /// Run 1 of a property over `generator` that fails on every input saves the failure;
 /// run 2 replays it (not stale); a run under a name sharing the file replays nothing.
 fn replays<T: Clone + Debug + 'static>(generator: BoxGen<T>, seed: u64) -> Result<(), String> {
+    replays_failure(generator, seed, |_| false)
+}
+
+fn replays_failure<T: Clone + Debug + 'static>(
+    generator: BoxGen<T>,
+    seed: u64,
+    property: impl Fn(T) -> bool,
+) -> Result<(), String> {
     let dir = scratch("e2e");
     let config = |name: &str| {
         Config::default().seed(seed).tests(20).max_size(8).name(name).regressions_dir(&dir)
     };
-    let first = check(&config("props::fails"), generator.clone(), |_| false);
+    let first = check(&config("props::fails"), generator.clone(), &property);
     let result = if !first.regressions.saved {
         Err(format!("run 1 did not save its failure: {:?}", first.regressions))
     } else {
-        let again = check(&config("props::fails"), generator.clone(), |_| false);
+        let replay = config("props::fails").seed(seed.wrapping_add(1)).tests(0);
+        let again = check(&replay, generator.clone(), property);
         let other = check(&config("props_fails"), generator, |_| true);
         if (again.regressions.replayed, again.regressions.stale) != (1, 0) {
             Err(format!("run 2 replayed {:?}", again.regressions))
+        } else if again.failure.as_ref().map(|f| f.seed) != Some(seed) || again.iterations != 0 {
+            Err(format!("run 2 did not reproduce the failure from seed {seed}: {again}"))
         } else if (other.regressions.replayed, other.regressions.stale) != (0, 0) {
             Err(format!("another property sharing the file replayed {:?}", other.regressions))
         } else {
@@ -209,5 +220,12 @@ const INPUTS: &[Input] = &[
             .map(|v| v.into_iter().collect::<HashMap<_, _>>())
             .filter("two items", |m| m.len() >= 2);
         replays(map.boxed(), s)
+    }),
+    ("mutated integer", |s| {
+        let steps = gens::constant(0u32).with_mutate(|x, source| x + source.int(1u32..=3));
+        replays_failure(steps.boxed(), s, |x| {
+            ephyra::target(f64::from(x));
+            x < 8
+        })
     }),
 ];

@@ -54,10 +54,7 @@ minute, and their correctness is a property the library checks for you.
   `check_mutator` checks mutants; `check_generator` checks the support
   itself. They run through `check`, so they shrink and replay like any
   other property.
-- **Everything is reproducible.** A failure is `seed:iteration`;
-  `EPHYRA_REPLAY` regenerates it without searching. Failures are
-  remembered in a regressions file that is replayed first next time and
-  flags entries whose generator has changed.
+- **Replay failures.** Use `EPHYRA_REPLAY=seed:iteration` for a generated input or `EPHYRA_SEED=seed` to repeat a search that found a failure by mutation. By default, ephyra tries saved failures first. It warns if a mutation cannot be saved or if a stored input no longer matches.
 - **Everything is configurable and machine-readable.** Every setting is a
   `Config` field, a `EPHYRA_*` variable, or a JSON file, and `Report`
   is JSON as well as text.
@@ -150,6 +147,8 @@ shrinks the first failure, localizes it, remembers it and writes the
 report. The `Run` documentation spells out each step, and
 [`examples/custom_loop.rs`](https://github.com/datadog-labs/ephyra/blob/main/crates/ephyra/examples/custom_loop.rs)
 replaces the built-in targeted phase with a hill-climb.
+
+If you create the `Run` yourself, call `run.remembered()` first. If it returns `true`, skip the search and call `run.finish()`. To save failures found by mutation, keep each parent with `keep` or `keep_always` before testing another input. The loops in `ephyra::loops` track their own seeds.
 
 Shrinking is a step as well. `run.shrink()` runs the built-in driver on
 the failure whenever the loop likes, and `run.reproduces(&candidate)`
@@ -245,14 +244,9 @@ for found in &report.failures {
 report.assert_passed();
 ```
 
-Each new signature is shrunk while keeping its signature (a candidate that
-fails some other way is rejected), localized when it is the first and
-coverage is on, and remembered in the regressions file, so every one of
-them replays next time. Later failures with a signature already seen are
-only counted. The report keeps `failure` as the first one and lists all of
-them in `failures` (the JSON field of the same name); the text report adds
-a short block per further failure with its signature, counterexample,
-count and `EPHYRA_REPLAY` point.
+For each new signature, ephyra shrinks the input while preserving that signature and saves the failure if it can reproduce it. With coverage on, it localizes the first failure. Later failures with the same signature only increase its count.
+
+The report keeps the first failure in `failure` and lists them all in `failures`, including in JSON. The text report shows each signature, counterexample, count and reproduction command.
 
 A loop written by hand collects failures the same way:
 `test` keeps the first failure of each new signature and the next

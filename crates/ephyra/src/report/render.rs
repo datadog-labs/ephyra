@@ -89,12 +89,16 @@ impl fmt::Display for Report {
                     None => {
                         writeln!(
                             f,
-                            "  reproduce: EPHYRA_SEED={} (found in the targeted phase)",
-                            self.seed
+                            "  reproduce: EPHYRA_SEED={} (found by mutation)",
+                            failure.seed
                         )?
                     },
                 }
-                writeln!(f, "  or rerun the whole search: Config::default().seed({})", self.seed)?;
+                writeln!(
+                    f,
+                    "  or rerun the whole search: Config::default().seed({})",
+                    failure.seed
+                )?;
                 if let Some(file) = &self.regressions.file
                     && self.regressions.saved
                 {
@@ -303,13 +307,7 @@ fn write_failures(f: &mut fmt::Formatter<'_>, report: &Report) -> fmt::Result {
         }
         match failure.replay {
             Some(point) => writeln!(f, "    reproduce: EPHYRA_REPLAY={point}")?,
-            None => {
-                writeln!(
-                    f,
-                    "    reproduce: EPHYRA_SEED={} (found in the targeted phase)",
-                    report.seed
-                )?
-            },
+            None => writeln!(f, "    reproduce: EPHYRA_SEED={} (found by mutation)", failure.seed)?,
         }
     }
     Ok(())

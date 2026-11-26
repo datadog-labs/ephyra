@@ -394,7 +394,7 @@ pub struct RegressionsConfig {
     /// `.ephyra/regressions`, relative to the working directory (the
     /// crate root under `cargo test`).
     pub dir: PathBuf,
-    /// Append the shrunk failing input on failure. Default true.
+    /// Save reproducible failures in the regressions file. Default true.
     pub save: bool,
     /// Replay stored entries before random testing. Default true.
     pub replay: bool,
