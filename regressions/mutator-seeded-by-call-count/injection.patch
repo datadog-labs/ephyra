@@ -1,0 +1,20 @@
+diff --git a/crates/ephyra/src/verify/mod.rs b/crates/ephyra/src/verify/mod.rs
+--- a/crates/ephyra/src/verify/mod.rs
++++ b/crates/ephyra/src/verify/mod.rs
+@@ -161,12 +161,15 @@
+     let run = Run::with_property(&config, Cases(shared), |config| {
+         let max_size = config.max_size;
+         let attempts = config.filter_max_attempts;
++        let base = config.seed.unwrap_or(0);
++        let mut calls = 0;
+         move |case: Case<G::Value>| {
+             // A shrink candidate outside the support cannot be a counterexample (#113).
+             if !support(&case.value) {
+                 return TestResult::discard("outside the support");
+             }
+-            let source = case.source(0, max_size, attempts);
++            let source = Source::new(mix(base, calls), max_size).with_filter_max_attempts(attempts);
++            calls += 1;
+             let mutant = match mutant(&case.value, &hooks, &mut |v| outside(&support, v), source) {
+                 Ok(mutant) => mutant,
+                 Err(problem) => return TestResult::fail(problem),

@@ -19,7 +19,8 @@
 //! 4. rerunning the whole search with the reported seed finds the same input, also when
 //!    the report came from a replay;
 //! 5. the checkers of hooks (`check_shrinker`, `check_mutator`) report counterexamples
-//!    inside the support they were given.
+//!    inside the support they were given. A random mutator receives the configured
+//!    filter limit and its failure reproduces at the reported replay point.
 //!
 //! No `check` runs inside a property (it deadlocks instrumented builds, #61): the cases
 //! come from a seeded `Source`, and a failing case prints everything needed to rerun it.
@@ -42,6 +43,7 @@ use ephyra::{
     check_mutator,
     check_shrinker,
     gens,
+    report::FailureKind,
 };
 
 const VALUES: u32 = 16;
@@ -245,14 +247,37 @@ fn checkers_report_inside_the_support(g: &mut Source) -> Result<(), String> {
     let hi = lo + g.int(0i32..=50);
     let escape = g.int(-20i32..=120);
     let inside = move |x: &i32| (lo..=hi).contains(x);
-    let config = Config::default().seed(g.int(0u64..=u64::MAX)).tests(50).no_regressions();
+    let attempts = g.int(1..=200);
+    let config =
+        Config::default().seed(g.int(..)).tests(50).filter_max_attempts(attempts).no_regressions();
     let shrinker = gens::int(lo..=hi).with_shrink(move |x, visit| {
         if *x != escape { visit(escape) } else { std::ops::ControlFlow::Continue(()) }
     });
-    let mutator = gens::int(lo..=hi).with_mutate(move |_, _| escape);
+    let mutator = gens::int(lo..=hi)
+        .with_mutate(move |x, source| {
+            assert_eq!(source.filter_max_attempts(), attempts);
+            if source.bool() { escape } else { *x }
+        })
+        .boxed();
+    let checked = check_mutator(&config, mutator.clone(), inside);
+    if let Some(failure) = &checked.failure {
+        if failure.flaky || failure.kind == FailureKind::Panic || inside(&escape) {
+            return Err(format!("unexpected mutator failure: {checked}"));
+        }
+        let point = failure.replay.ok_or("mutator failure without a replay point")?;
+        let replay = config.clone().seed(point.seed.wrapping_add(1)).tests(0).replay(point);
+        let replayed = check_mutator(&replay, mutator, inside);
+        let again = replayed.failure.as_ref().ok_or("mutator failure did not replay")?;
+        if again.flaky
+            || again.counterexample() != failure.counterexample()
+            || again.message != failure.message
+        {
+            return Err(format!("mutator failure changed on replay: {checked}\n{replayed}"));
+        }
+    }
     let reports = [
         ("check_shrinker", check_shrinker(&config, shrinker, inside, |x| x.unsigned_abs() as u64)),
-        ("check_mutator", check_mutator(&config, mutator, inside)),
+        ("check_mutator", checked),
     ];
     for (name, report) in reports {
         let Some(failure) = &report.failure else { continue };

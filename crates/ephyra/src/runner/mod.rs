@@ -116,15 +116,7 @@ where
     R: Testable,
     P: FnMut(G::Value) -> R,
 {
-    let mut run = Run::new(config, generator, property);
-    if run.remembered() {
-        return run.finish();
-    }
-    run.random_search();
-    if run.carry_on() && run.report.status == Status::Passed {
-        run.targeted_search();
-    }
-    run.finish()
+    Run::new(config, generator, property).search()
 }
 
 /// [`check`] with the type's [`Arbitrary`] generator and the default
@@ -271,6 +263,15 @@ where
     /// started when configured and the binary is instrumented, and the
     /// report begun.
     pub fn new(config: &Config, generator: G, property: P) -> Self {
+        Self::with_property(config, generator, |_| property)
+    }
+
+    /// Build a checker with the same configuration that drives the run.
+    pub(crate) fn with_property(
+        config: &Config,
+        generator: G,
+        make_property: impl FnOnce(&Config) -> P,
+    ) -> Self {
         let (config, problems) = config.clone().apply_env_vars(std::env::vars());
         // With a replay point and no seed, the point's seed: it is the run the report's
         // "rerun the whole search" line and `Report::seed` must name (#98).
@@ -283,6 +284,7 @@ where
         for problem in problems {
             report.warn("config_env", problem);
         }
+        let property = make_property(&config);
         let mut sinks: Vec<Box<dyn crate::sink::RunSink>> = Vec::new();
         #[cfg(feature = "json")]
         if let Some(dir) = &config.report.observations {
@@ -331,6 +333,17 @@ where
             run.lease = run.enable_coverage();
         }
         run
+    }
+
+    pub(crate) fn search(mut self) -> Report {
+        if self.remembered() {
+            return self.finish();
+        }
+        self.random_search();
+        if self.carry_on() && self.report.status == Status::Passed {
+            self.targeted_search();
+        }
+        self.finish()
     }
 
     /// The generator, for loops that shrink or mutate by hand.

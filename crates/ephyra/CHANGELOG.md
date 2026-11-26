@@ -80,6 +80,10 @@ All notable changes to `ephyra` are documented here. The format follows
   with no seed reported a random seed instead of the point's (#98).
 - `check_shrinker` and `check_mutator` could report a counterexample outside
   the support they were given (#113).
+- `check_mutator` and `ephyra check` reuse the mutation seed on replay and
+  honor the configured filter limit (#112). Seeded checks could miss a
+  broken mutator or report a reproducible failure as flaky (#75). Existing
+  replay points still load, but the mutants can differ from earlier versions.
 - `gens::dependent` could shrink to a pair outside its joint support when the
   inner generator filters: a regenerated second value whose filter ran out of
   attempts is no longer a candidate (#44).

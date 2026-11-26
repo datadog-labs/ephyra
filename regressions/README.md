@@ -53,6 +53,8 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
+| [`mutator-seeded-by-call-count`](mutator-seeded-by-call-count) | | report-replay | Bruno Volpato | Bruno Volpato (#75) |
+| [`mutator-ignores-filter-limit`](mutator-ignores-filter-limit) | #112 | report-counterexample | David R. MacIver | Bruno Volpato (#75) |
 
 Four properties catch them all:
 
@@ -63,7 +65,7 @@ Four properties catch them all:
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
   catches the verdict bugs (the next five).
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
-  report bugs (the last seven).
+  report bugs, including mutation checks that miss failures or cannot replay them.
 
 ## An entry
 
