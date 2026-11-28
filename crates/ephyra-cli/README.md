@@ -13,10 +13,13 @@ ephyra visualize
 ```
 
 `ephyra test` routes reports, OpenPBTStats observation traces, coverage
-pages, targets, profraw images and regressions into `.ephyra` and uses an
-isolated instrumented Cargo target directory. Pass `--no-instrument` for the
-ordinary build, `--dir` to choose another artifact root, or `--` before test
-harness arguments.
+pages, targets and profraw images into `.ephyra` and uses an isolated
+instrumented Cargo target directory. Saved failures (regressions) stay where
+`cargo test` keeps them, by default in `.ephyra/regressions` of each package.
+Pass `--no-instrument` for the ordinary build, `--dir` to choose another
+artifact root, or `--` before test harness arguments.
+
+Earlier CLI versions saved failures in `<artifact root>/regressions`. The CLI leaves those files in place. If a package now uses a different directory, merge its entries into the matching JSONL files there. Keep the originals until you verify replay. To keep using a shared directory, export its absolute path as `EPHYRA_REGRESSIONS_DIR`.
 
 `ephyra visualize` opens a local page over the artifact root (grid pages,
 latest reports, targets, discovered tests) that discovers and runs any

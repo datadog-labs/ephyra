@@ -10,10 +10,7 @@ mod common;
 use std::{
     fs,
     path::Path,
-    process::{
-        Command,
-        Output,
-    },
+    process::Output,
 };
 
 const PROPERTIES: &str = r#"
@@ -64,12 +61,8 @@ fn write_properties(root: &Path, low: u8) {
 }
 
 fn ephyra(root: &Path, args: &[&str]) -> (Option<i32>, String) {
-    let Output { status, stdout, stderr } = Command::new(env!("CARGO_BIN_EXE_ephyra"))
+    let Output { status, stdout, stderr } = common::ephyra()
         .args(args)
-        // Share the build across runs, but keep the test binaries and dylibs
-        // in separate directories on Cargo versions that support this.
-        .env("CARGO_TARGET_DIR", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow"))
-        .env("CARGO_BUILD_BUILD_DIR", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-build"))
         // `cargo test` sets these for this test, and a user's shell does not.
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("DYLD_FALLBACK_LIBRARY_PATH")
