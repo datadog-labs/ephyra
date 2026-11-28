@@ -655,15 +655,33 @@ fn run_args(spec: Option<&RunSpec>, extra: &[String]) -> Result<Vec<String>, Str
             }
         },
     };
-    args.extend_from_slice(extra);
     if let Some(test) = spec.filter(|s| s.kind != "example").and_then(|s| s.test.as_deref()) {
-        // Each once: `extra` can have them.
-        for arg in ["--", "--exact"] {
-            if !extra.iter().any(|given| given == arg) {
-                args.push(arg.to_string());
+        // Cargo and the test harness each stop reading options at their own `--`.
+        let mut parts = extra.splitn(2, |arg| arg == "--");
+        args.extend_from_slice(parts.next().unwrap_or_default());
+        args.push("--".to_string());
+        let mut harness = parts.next().unwrap_or_default().iter();
+        let mut exact = false;
+        while let Some(arg) = harness.next() {
+            if arg == "--" {
+                break;
+            }
+            exact |= arg == "--exact";
+            args.push(arg.clone());
+            // A skip filter or log path can itself be `--` or `--exact`.
+            if matches!(arg.as_str(), "--skip" | "--logfile") {
+                let value = harness.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                args.push(value.clone());
             }
         }
-        args.extend(["--", test].map(String::from));
+        if !exact {
+            args.push("--exact".to_string());
+        }
+        args.push("--".to_string());
+        args.extend(harness.cloned());
+        args.push(test.to_string());
+    } else {
+        args.extend_from_slice(extra);
     }
     Ok(args)
 }
@@ -1425,22 +1443,19 @@ mod tests {
             ["run", "--package=ephyra", "--example=bst"]
         );
         assert_eq!(run_args(None, &extra).unwrap(), ["test", "--tests", "--features", "coverage"]);
-        // The test joins harness arguments after the one `--`.
-        let harness = ["--release", "--", "--nocapture"].map(String::from);
-        assert_eq!(
-            run_args(Some(&spec), &harness).unwrap(),
-            [
-                "test",
-                "--package=ephyra",
-                "--tests",
-                "--release",
-                "--",
-                "--nocapture",
-                "--exact",
-                "--",
-                "planted::bst"
-            ]
-        );
+        for (given, expected) in [
+            ("--release -- --nocapture", "--release -- --nocapture --exact --"),
+            ("-- --nocapture --", "-- --nocapture --exact --"),
+            ("-- --exact", "-- --exact --"),
+            ("-- --skip --exact -- other", "-- --skip --exact --exact -- other"),
+        ] {
+            let extra: Vec<_> = given.split_whitespace().map(String::from).collect();
+            let command = format!("test --package=ephyra --tests {expected} planted::bst");
+            assert_eq!(
+                run_args(Some(&spec), &extra).unwrap(),
+                command.split_whitespace().collect::<Vec<_>>()
+            );
+        }
         assert!(run_args(Some(&RunSpec { package: None, ..spec }), &[]).is_err());
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(shell_quote("plain"), "plain");
