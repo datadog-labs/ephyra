@@ -11,10 +11,7 @@ mod common;
 use std::{
     fs,
     path::Path,
-    process::{
-        Command,
-        Output,
-    },
+    process::Output,
 };
 
 const PROPERTIES: &str = r#"
@@ -65,7 +62,7 @@ fn write_properties(root: &Path, low: u8) {
 }
 
 fn ephyra(root: &Path, args: &[&str]) -> (Option<i32>, String) {
-    let Output { status, stdout, stderr } = Command::new(env!("CARGO_BIN_EXE_ephyra"))
+    let Output { status, stdout, stderr } = common::ephyra()
         .args(args)
         // Shared across runs, so the ephyra library builds once.
         .args(["--target-dir", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow")])

@@ -6,7 +6,19 @@
 use std::{
     fs,
     path::Path,
+    process::Command,
 };
+
+/// Keep the consumer's deliberate failures out of the caller's regression files.
+pub fn ephyra() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ephyra"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("EPHYRA_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
 
 /// A throwaway package at `root`, with an empty `tests/` directory, that
 /// depends on the ephyra library next to this crate.

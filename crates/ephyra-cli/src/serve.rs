@@ -758,6 +758,8 @@ fn start_run(
     {
         return Err(Problem(409, format!("`{}` is still running", log.name)));
     }
+    fs::create_dir_all(state.dir())
+        .map_err(|e| Problem(500, format!("could not create {}: {e}", state.dir().display())))?;
     let id = slot.as_ref().map_or(1, |log| log.id + 1);
     let env = run_env(&state.options);
     let display = command_line(&state.options.cargo, &args);
@@ -1597,7 +1599,15 @@ mod tests {
         let fake = dir.join("fake-cargo.sh");
         fs::write(
             &fake,
-            "#!/bin/sh\n[ \"$1\" = metadata ] && exec cat \"${0%/*}/metadata.json\"\necho \"args: $@\"\necho \"html: $EPHYRA_COVERAGE_HTML\"\necho \"flags: $RUSTFLAGS\" >&2\nsleep 1\nexit 3\n",
+            r#"#!/bin/sh
+[ "$1" = metadata ] && exec cat "${0%/*}/metadata.json"
+cat "${0%/*}/reports.jsonl" >> "$EPHYRA_REPORT_JSON" || exit 1
+echo "args: $@"
+echo "html: $EPHYRA_COVERAGE_HTML"
+echo "flags: $RUSTFLAGS" >&2
+sleep 1
+exit 3
+"#,
         )
         .unwrap();
         fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1621,7 +1631,7 @@ mod tests {
         )
         .unwrap();
         let options = Options {
-            dir: dir.clone(),
+            dir: dir.join("artifacts"),
             port: 0,
             cargo: fake.clone(),
             cargo_args: vec!["--features".into(), "coverage".into()],
@@ -1629,6 +1639,12 @@ mod tests {
         };
         let server = start(options).unwrap();
         let addr = server.addr();
+
+        // Run all tests in a fresh artifact directory, then rerun a property by name.
+        assert_eq!(post(addr, "/api/run", "", "").0, 202);
+        let first = wait_idle(addr);
+        assert_eq!(first["name"], "all tests");
+        assert_eq!(first["status"], 3, "{first}");
 
         assert_eq!(post(addr, "/api/run", "{\"name\":\"old\"}", "").0, 400, "no run spec");
         assert_eq!(post(addr, "/api/run", "{\"name\":\"nope\"}", "").0, 400);
@@ -1641,7 +1657,7 @@ mod tests {
             assert_eq!(refused, (400, json!({ "error": error }).to_string()));
         }
         let (status, body) = post(addr, "/api/run", "{\"name\":\"planted::bst\"}", "");
-        assert_eq!((status, body.as_str()), (202, "{\"id\":1}"));
+        assert_eq!((status, body.as_str()), (202, "{\"id\":2}"));
         assert_eq!(post(addr, "/api/run", "{}", "").0, 409, "one run at a time");
 
         let log = wait_idle(addr);
@@ -1662,9 +1678,7 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("instrument-coverage")), "{lines:?}");
         assert_eq!(lines.last().copied(), Some("finished: exit code 3"));
 
-        // Everything, and an explicit spec, of a package that is new by then.
-        assert_eq!(post(addr, "/api/run", "", "").0, 202);
-        assert_eq!(wait_idle(addr)["name"], "all tests");
+        // Run an explicit spec for a newly added package.
         set_packages(&["ephyra", "p"]);
         let (status, _) = post(
             addr,
