@@ -72,6 +72,7 @@ use std::{
         Arc,
         Mutex,
         MutexGuard,
+        OnceLock,
         atomic::{
             AtomicBool,
             Ordering,
@@ -253,13 +254,21 @@ pub(crate) struct Member {
     pub targets: Vec<Target>,
 }
 
-/// A build target of a package: its first kind (`lib`, `test`, `bin`, ...),
-/// its name and its root source file.
+/// A build target of a package: its first kind (`test`, `bin`, ..., or a
+/// crate type such as `lib` or `cdylib`), its name and its root source file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Target {
     pub kind: String,
     pub name: String,
     pub src_path: PathBuf,
+}
+
+impl Target {
+    /// Whether it is the package's library. Cargo gives a library its crate
+    /// types as kinds, in manifest order, so the first can be any of them.
+    pub(crate) fn is_library(&self) -> bool {
+        !matches!(self.kind.as_str(), "bin" | "example" | "test" | "bench" | "custom-build")
+    }
 }
 
 /// The workspace's packages, from `cargo metadata` run in the current
@@ -875,16 +884,28 @@ pub(crate) struct Artifact {
     pub test: bool,
 }
 
-/// The binaries in `cargo --message-format=json` output.
-pub(crate) fn parse_artifacts(stdout: &str) -> Vec<Artifact> {
-    stdout
+/// The binaries and the directories of their Rust dylibs from one Cargo build.
+pub(crate) fn parse_artifacts(stdout: &str) -> (Vec<Artifact>, Vec<PathBuf>) {
+    let mut dylib_dirs = Vec::new();
+    let binaries = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|value| value.get("reason").and_then(Value::as_str) == Some("compiler-artifact"))
         .filter_map(|value| {
-            let executable = value.get("executable")?.as_str()?.to_string();
             let target = value.get("target")?;
-            let kind = target.get("kind")?.get(0)?.as_str()?.to_string();
+            let kinds = target.get("kind")?.as_array()?;
+            let Some(executable) = value.get("executable")?.as_str() else {
+                if kinds.iter().any(|kind| kind == "dylib") {
+                    let files = value.get("filenames")?.as_array()?;
+                    for file in files.iter().filter_map(Value::as_str) {
+                        if let Some(dir) = Path::new(file).parent() {
+                            dylib_dirs.push(dir.to_path_buf());
+                        }
+                    }
+                }
+                return None;
+            };
+            let kind = kinds.first()?.as_str()?.to_string();
             let name = target.get("name")?.as_str()?.to_string();
             let test = value.get("profile").and_then(|p| p.get("test")).and_then(Value::as_bool);
             let package = package_name(value.get("package_id")?.as_str()?);
@@ -896,7 +917,10 @@ pub(crate) fn parse_artifacts(stdout: &str) -> Vec<Artifact> {
                 test: test.unwrap_or(false),
             })
         })
-        .collect()
+        .collect();
+    dylib_dirs.sort();
+    dylib_dirs.dedup();
+    (binaries, dylib_dirs)
 }
 
 /// The package name in a cargo package id: `path+file:///…/name#0.1.0`, or
@@ -909,9 +933,66 @@ fn package_name(id: &str) -> String {
     }
 }
 
+/// A command that runs a built test binary outside cargo. Proc macro tests link
+/// the standard library dynamically, and a dependency can be a `dylib`, so the
+/// loader needs a library search path, as `cargo test` sets one.
+pub(crate) fn test_binary(executable: &Path, dylib_dirs: &[PathBuf]) -> Command {
+    let variable = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    // Cargo can place dylibs and test binaries in separate target and build directories.
+    let mut paths = dylib_dirs.to_vec();
+    if let Some(dir) = executable.parent() {
+        paths.push(dir.to_path_buf());
+        // Build scripts can put shared libraries in the profile directory.
+        // Tests live in <profile>/deps or, since Cargo 1.100, <profile>/build/<pkg>/<hash>/out.
+        let profile = if dir.ends_with("out") {
+            dir.ancestors().nth(3).filter(|p| p.ends_with("build")).and_then(Path::parent)
+        } else {
+            dir.parent()
+        };
+        paths.extend(profile.map(Path::to_path_buf));
+    }
+    paths.extend(rustc_libdir());
+    match std::env::var_os(variable) {
+        Some(inherited) => paths.extend(std::env::split_paths(&inherited)),
+        // What the loader searches while the variable is not set.
+        None if cfg!(target_os = "macos") => {
+            paths.extend(std::env::var_os("HOME").map(|home| Path::new(&home).join("lib")));
+            paths.extend(["/usr/local/lib", "/usr/lib"].map(PathBuf::from));
+        },
+        None => {},
+    }
+    let mut command = Command::new(executable);
+    if let Ok(paths) = std::env::join_paths(paths) {
+        command.env(variable, paths);
+    }
+    command
+}
+
+/// Where rustc keeps the shared standard library, asked once.
+fn rustc_libdir() -> Option<PathBuf> {
+    static LIBDIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let ask = || {
+        let output = Command::new(std::env::var_os("RUSTC").unwrap_or("rustc".into()))
+            .args(["--print", "target-libdir"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        Some(PathBuf::from(String::from_utf8(output.stdout).ok()?.trim()))
+    };
+    LIBDIR.get_or_init(ask).clone()
+}
+
 /// The tests a test binary lists (`--list --format terse`).
-pub(crate) fn list_tests(executable: &Path) -> io::Result<Vec<String>> {
-    let output = Command::new(executable)
+pub(crate) fn list_tests(executable: &Path, dylib_dirs: &[PathBuf]) -> io::Result<Vec<String>> {
+    let output = test_binary(executable, dylib_dirs)
         .args(["--list", "--format", "terse"])
         .env("RUST_TEST_THREADS", "1")
         .stdin(Stdio::null())
@@ -929,9 +1010,10 @@ fn parse_test_list(stdout: &str) -> Vec<String> {
 fn finish_discovery(state: &Arc<State>, id: u64, stdout: String) {
     let mut entries = Vec::new();
     let mut total = 0usize;
-    for artifact in parse_artifacts(&stdout) {
+    let (artifacts, dylib_dirs) = parse_artifacts(&stdout);
+    for artifact in artifacts {
         let (kind, tests) = if artifact.test {
-            let tests = list_tests(&artifact.executable).unwrap_or_default();
+            let tests = list_tests(&artifact.executable, &dylib_dirs).unwrap_or_default();
             if tests.is_empty() {
                 continue;
             }
@@ -1540,7 +1622,7 @@ mod tests {
             "{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///w#ephyra@0.2.0\",\"target\":{\"kind\":[\"example\"],\"name\":\"bst\"},\"profile\":{\"test\":false},\"executable\":\"/w/target/examples/bst\"}\n",
             "{\"reason\":\"build-finished\",\"success\":true}\n",
         );
-        let artifacts = parse_artifacts(stdout);
+        let (artifacts, _) = parse_artifacts(stdout);
         assert_eq!(artifacts.len(), 2);
         assert_eq!(
             artifacts[0],

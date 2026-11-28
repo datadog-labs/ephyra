@@ -180,7 +180,8 @@ fn run_group(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()?;
-    let executable = serve::parse_artifacts(&String::from_utf8_lossy(&output.stdout))
+    let (artifacts, dylib_dirs) = serve::parse_artifacts(&String::from_utf8_lossy(&output.stdout));
+    let executable = artifacts
         .into_iter()
         .find(|artifact| {
             artifact.test && artifact.package == first.package && artifact.name == first.target.name
@@ -193,7 +194,7 @@ fn run_group(
         }
         return Ok(());
     };
-    let listed = serve::list_tests(&executable)?;
+    let listed = serve::list_tests(&executable, &dylib_dirs)?;
     for entry in entries {
         let Some(test) = find_test(&listed, entry) else {
             failed.push(format!(
@@ -204,7 +205,7 @@ fn run_group(
             continue;
         };
         println!("\n== checking {entry}: {}", entry.kind.describe());
-        let mut command = Command::new(&executable);
+        let mut command = serve::test_binary(&executable, &dylib_dirs);
         command
             .args([test.as_str(), "--exact", "--ignored", "--nocapture"])
             .envs(env.iter().cloned())

@@ -4,7 +4,6 @@
 //! `ephyra check` end to end, on a throwaway consumer package: it lists
 //! what the source index finds, runs generator and strategy checks, reports
 //! predicates that still need a generator, and fails a broken generator.
-#![cfg(unix)]
 
 mod common;
 
@@ -67,8 +66,13 @@ fn write_properties(root: &Path, low: u8) {
 fn ephyra(root: &Path, args: &[&str]) -> (Option<i32>, String) {
     let Output { status, stdout, stderr } = Command::new(env!("CARGO_BIN_EXE_ephyra"))
         .args(args)
-        // Shared across runs, so the ephyra library builds once.
+        // Share the build across runs, but keep the test binaries and dylibs
+        // in separate directories on Cargo versions that support this.
         .args(["--target-dir", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow")])
+        .env("CARGO_BUILD_BUILD_DIR", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-build"))
+        // `cargo test` sets these for this test, and a user's shell does not.
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("DYLD_FALLBACK_LIBRARY_PATH")
         .current_dir(root)
         .output()
         .unwrap();
@@ -119,4 +123,40 @@ fn check_lists_runs_and_fails_generators_and_strategies() {
 
     let (code, unknown) = ephyra(root, &["check", "no_such_generator", "--list"]);
     assert_eq!(code, Some(1), "{unknown}");
+}
+
+/// The first crate type does not affect discovery. Calling into `dylib_only`
+/// also requires the loader to find that dependency when listing and running checks.
+#[test]
+fn check_runs_the_checks_of_every_library_kind() {
+    let kinds = [
+        (
+            "cdylib_first",
+            "crate-type = [\"cdylib\", \"rlib\"]\n[dependencies.dylib_only]\npath = \"../dylib_only\"",
+        ),
+        ("dylib_only", "crate-type = [\"dylib\"]"),
+        ("staticlib_first", "crate-type = [\"staticlib\", \"lib\"]"),
+        ("macros", "proc-macro = true"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("Cargo.toml"), "[workspace]\nmembers=[\"crates/*\"]\nresolver=\"3\"\n")
+        .unwrap();
+    for (name, kind) in kinds {
+        let member = root.join("crates").join(name);
+        fs::create_dir_all(member.join("src")).unwrap();
+        common::write_manifest(&member, name, &format!("[lib]\n{kind}\n"));
+        let visibility = if name == "dylib_only" { "pub " } else { "" };
+        let predicate = if name == "cdylib_first" { "dylib_only::even(n)" } else { "n % 2 == 0" };
+        let source = format!(
+            "#[ephyra::generator]\n{visibility}fn even(n: &u32) -> bool {{ {predicate} }}\n\
+             #[ephyra::generator(even)]\n{visibility}fn evens() -> impl ephyra::Gen<Value = u32> \
+             {{ ephyra::gens::pick_from(vec![0, 2, 4]) }}\n",
+        );
+        fs::write(member.join("src/lib.rs"), source).unwrap();
+    }
+
+    let (code, checked) = ephyra(root, &["check", "--no-instrument", "--tests", "300"]);
+    assert_eq!(code, Some(0), "{checked}");
+    assert!(checked.contains("ephyra check: 4 passed, 0 failed"), "{checked}");
 }
