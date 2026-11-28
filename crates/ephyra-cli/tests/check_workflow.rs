@@ -68,7 +68,7 @@ fn ephyra(root: &Path, args: &[&str]) -> (Option<i32>, String) {
         .args(args)
         // Share the build across runs, but keep the test binaries and dylibs
         // in separate directories on Cargo versions that support this.
-        .args(["--target-dir", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow")])
+        .env("CARGO_TARGET_DIR", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow"))
         .env("CARGO_BUILD_BUILD_DIR", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-build"))
         // `cargo test` sets these for this test, and a user's shell does not.
         .env_remove("LD_LIBRARY_PATH")
@@ -104,7 +104,8 @@ fn check_lists_runs_and_fails_generators_and_strategies() {
     }
     assert!(!listed.contains("== checking"), "--list builds nothing:\n{listed}");
 
-    let (code, checked) = ephyra(root, &["check", "--no-instrument", "--tests", "300"]);
+    let (code, checked) =
+        ephyra(root, &["check", "--no-instrument", "--tests", "300", "--", "--", "--nocapture"]);
     assert_eq!(code, Some(2), "checks pass, but `even` needs a generator:\n{checked}");
     assert!(checked.contains("ephyra check: 2 passed, 0 failed"), "{checked}");
     assert!(checked.contains("byte value"), "the metrics are reported:\n{checked}");

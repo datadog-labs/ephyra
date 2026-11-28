@@ -625,8 +625,8 @@ fn run_request(state: &State, body: &[u8]) -> Result<(String, Option<RunSpec>), 
     Ok(("all tests".to_string(), None))
 }
 
-/// Split at the end of options for Cargo or the test harness.
-fn split_args(args: &[String]) -> (&[String], &[String]) {
+/// Split Cargo arguments from those forwarded to the test harness or example.
+pub(crate) fn split_args(args: &[String]) -> (&[String], &[String]) {
     match args.iter().position(|arg| arg == "--") {
         Some(i) => (&args[..i], &args[i + 1..]),
         None => (args, &[]),
@@ -667,14 +667,26 @@ fn run_args(
     };
     args.extend_from_slice(extra);
     if let Some(test) = spec.filter(|s| s.kind != "example").and_then(|s| s.test.as_deref()) {
-        let (options, filters) = split_args(forwarded);
         args.push("--".into());
-        args.extend_from_slice(options);
-        if !options.iter().any(|arg| arg == "--exact") {
+        let mut harness = forwarded.iter();
+        let mut exact = false;
+        while let Some(arg) = harness.next() {
+            if arg == "--" {
+                break;
+            }
+            exact |= arg == "--exact";
+            args.push(arg.clone());
+            // A skip filter or log path can itself be `--` or `--exact`.
+            if matches!(arg.as_str(), "--skip" | "--logfile") {
+                let value = harness.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                args.push(value.clone());
+            }
+        }
+        if !exact {
             args.push("--exact".into());
         }
         args.push("--".into());
-        args.extend_from_slice(filters);
+        args.extend(harness.cloned());
         args.push(test.to_string());
     } else if !forwarded.is_empty() {
         args.push("--".into());
@@ -1539,6 +1551,9 @@ mod tests {
         assert_eq!(list(this, &[]), [this]);
         assert_eq!(list(this, &["--exact".into(), "--".into()]), [this]);
         assert!(list("serve::tests::run", &["--nocapture".into()]).is_empty());
+        for filter in ["--exact", "--"] {
+            assert!(list("serve::tests::run", &["--skip".into(), filter.into()]).is_empty());
+        }
     }
 
     #[test]

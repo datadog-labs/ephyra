@@ -161,8 +161,9 @@ fn run_group(
     failed: &mut Vec<String>,
 ) -> io::Result<()> {
     let first = entries[0];
-    let (cargo_args, notes) =
-        serve::cargo_args_for(Some(&first.package), &options.run.cargo_args, members);
+    // Cargo only builds the binary. Each check runs with its own harness options.
+    let (given, _) = serve::split_args(&options.run.cargo_args);
+    let (cargo_args, notes) = serve::cargo_args_for(Some(&first.package), given, members);
     for note in notes {
         println!("{note}");
     }
