@@ -23,10 +23,12 @@ use {
         Expr,
         Fields,
         FnArg,
+        GenericArgument,
         Ident,
         ItemFn,
         Meta,
         Pat,
+        PathArguments,
         ReturnType,
         Token,
         Type,
@@ -506,24 +508,25 @@ fn expand_arbitrary(input: DeriveInput) -> syn::Result<TokenStream2> {
 /// }
 /// ```
 ///
-/// Accepted arguments: `tests = N`, `seed = N`, `max_size = N`,
-/// `failures = N` (collect up to N distinct failures, see
-/// `Config::failures`), `config = <expression>` for a complete `Config`,
-/// `search = <expression>`, `gen = <expression>` and `metrics = <path>`,
-/// each at most once and in any order: the single settings apply on top of
-/// `config`. A search expression is called with `&mut Run` after replaying
-/// remembered failures and is responsible for driving the run; for example,
-/// `|run| loops::fuzz(run, &mut loops::Fifo::new(), 1_000)`. Ephyra still
+/// Each argument can appear at most once, in any order. The macro starts
+/// with the `Config` from `config = <expression>` or `Config::default()`.
+/// It then applies `tests = N`, `seed = N`, `max_size = N` and `failures = N`
+/// in the order written. Set `failures = N` to collect up to N distinct
+/// failures (see `Config::failures`).
+///
+/// The macro also accepts `search = <expression>`, `gen = <expression>`
+/// and `metrics = <path>`. After replaying remembered failures, Ephyra
+/// calls the search expression with `&mut Run` to drive the run. An example
+/// is `|run| loops::fuzz(run, &mut loops::Fifo::new(), 1_000)`. Ephyra still
 /// owns final shrinking, regression storage and reporting. A search that
 /// returns `Err` fails the test. A property failure takes precedence over
 /// the search error. Other search return values are ignored. The property
 /// may return anything `Testable`. Other attributes (such as `#[ignore]`)
 /// are kept.
 ///
-/// A failing run panics with its report. A passing run prints it
-/// (`cargo test -- --show-output` or `-- --nocapture` shows it). If the run
-/// did not do all it was asked, `Report::assert_passed` also says so on
-/// standard error.
+/// A failing run panics with its report. To see a passing run's report, use
+/// `cargo test -- --show-output` or `cargo test -- --nocapture`. Even without
+/// these flags, `Report::assert_passed` writes selected warnings to standard error.
 ///
 /// With coverage on, an empty `Config::coverage.filter` becomes the
 /// package name (dashes as underscores), which covers the library when the
@@ -539,15 +542,17 @@ fn expand_arbitrary(input: DeriveInput) -> syn::Result<TokenStream2> {
 /// it can keep relations such as `lo < hi` that the property `assume!`s.
 ///
 /// A property that can discard inputs (it returns `TestResult`, as `assume!`
-/// needs) and has a strategy also gets an ignored `__ephyra_check_<name>`
-/// test that `ephyra check` runs over thousands of inputs: shrink
-/// candidates, first-candidate shrink chain steps and mutants of the
-/// strategy must not be discarded by the property, shrink chains must
+/// needs, or a `Result` of one) and has a strategy also gets an ignored
+/// `__ephyra_check_<name>` test that `ephyra check` runs over thousands of
+/// inputs: shrink candidates, first-candidate shrink chain steps and mutants
+/// of the strategy must not be discarded by the property, shrink chains must
 /// settle, and `metrics`, a function `fn(&T, usize) -> Vec<(&'static str,
 /// f64)>` of an input and its size, is reported. A property returning
-/// `bool`, `()` or `Result` never discards, so its strategy has nothing to
-/// check beyond its generators' own checks, and `metrics` belong on those
-/// generators.
+/// `bool`, `()` or a `Result` of these never discards, so its strategy has
+/// nothing to check beyond its generators' own checks, and `metrics` belong
+/// on those generators. A `Result` without type arguments (an alias such as
+/// `fmt::Result`) counts as one that never discards, so write
+/// `Result<TestResult, E>` out.
 #[proc_macro_attribute]
 pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args with Punctuated::<Meta, Token![,]>::parse_terminated);
@@ -601,8 +606,10 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
         ));
     }
 
-    let (mut config, mut search, mut strategy, mut metrics) = (None, None, None, None);
-    let (mut tests, mut seed, mut max_size, mut failures) = (None, None, None, None);
+    let mut config = quote!(::ephyra::Config::default());
+    let (mut search, mut strategy, mut metrics) = (None, None, None);
+    let mut settings = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for meta in args {
         let Meta::NameValue(pair) = meta else {
             return Err(syn::Error::new(
@@ -612,15 +619,17 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
             ));
         };
         let key = pair.path.get_ident().map(ToString::to_string).unwrap_or_default();
-        let slot = match key.as_str() {
-            "tests" => &mut tests,
-            "seed" => &mut seed,
-            "max_size" => &mut max_size,
-            "failures" => &mut failures,
-            "config" => &mut config,
-            "search" => &mut search,
-            "gen" => &mut strategy,
-            "metrics" => &mut metrics,
+        if !seen.insert(key.clone()) {
+            return Err(syn::Error::new(pair.path.span(), format!("duplicate `{key}` argument")));
+        }
+        let value = pair.value;
+        match key.as_str() {
+            "tests" | "seed" | "max_size" | "failures" => settings.push((pair.path, value)),
+            // Group the expression to avoid unused braces or parentheses warnings.
+            "config" => config = quote!((#value)),
+            "search" => search = Some(value),
+            "gen" => strategy = Some(value),
+            "metrics" => metrics = Some(value),
             _ => {
                 return Err(syn::Error::new(
                     pair.path.span(),
@@ -628,23 +637,10 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
                      config, search, gen or metrics",
                 ));
             },
-        };
-        if slot.replace(pair.value).is_some() {
-            return Err(syn::Error::new(pair.path.span(), format!("duplicate `{key}` argument")));
         }
     }
-    // Single settings go on top of `config`, whichever was written first.
-    let mut config = match config {
-        Some(config) => quote!(#config),
-        None => quote!(::ephyra::Config::default()),
-    };
-    for (setter, value) in
-        [("tests", tests), ("seed", seed), ("max_size", max_size), ("failures", failures)]
-    {
-        if let Some(value) = value {
-            let setter = format_ident!("{setter}");
-            config = quote!(::ephyra::Config::#setter(#config, #value));
-        }
+    for (setter, value) in settings {
+        config = quote!(::ephyra::Config::#setter(#config, #value));
     }
     let per_parameter = parameter_strategies.iter().any(Option::is_some);
     if per_parameter && strategy.is_some() {
@@ -661,8 +657,8 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
         return Err(syn::Error::new(
             func.sig.span(),
             "`metrics` go with the check of a strategy the property can discard from \
-             (it returns `TestResult`); put them on the generator instead: \
-             #[ephyra::generator(metrics = <fn>)]",
+             (it returns `TestResult` or a `Result` of one); put them on the generator \
+             instead: #[ephyra::generator(metrics = <fn>)]",
         ));
     }
 
@@ -779,17 +775,31 @@ fn check_test_cfgs(attrs: &[Attribute]) -> impl Iterator<Item = &Attribute> {
 }
 
 /// Whether a property returning `output` can discard an input. Only
-/// `TestResult` can (`assume!` returns one), so `()`, `bool` and `Result`
-/// properties never do; a type it cannot tell is assumed to.
+/// `TestResult` can (`assume!` returns one), so `()` and `bool` properties
+/// never do; a type it cannot tell is assumed to. A `Result` can if its
+/// first type argument, the `Ok` value, can, and is assumed not to without
+/// type arguments (an alias such as `fmt::Result`).
 fn can_discard(output: &ReturnType) -> bool {
     let ReturnType::Type(_, ty) = output else { return false };
-    match &**ty {
+    type_can_discard(ty)
+}
+
+fn type_can_discard(ty: &Type) -> bool {
+    match ty {
         Type::Tuple(tuple) => !tuple.elems.is_empty(),
         Type::Path(path) if path.qself.is_none() => {
-            path.path
-                .segments
-                .last()
-                .is_none_or(|last| last.ident != "bool" && last.ident != "Result")
+            let Some(last) = path.path.segments.last() else { return true };
+            if last.ident != "Result" {
+                return last.ident != "bool";
+            }
+            let PathArguments::AngleBracketed(arguments) = &last.arguments else { return false };
+            let ok = arguments.args.iter().find_map(|argument| {
+                match argument {
+                    GenericArgument::Type(ty) => Some(ty),
+                    _ => None,
+                }
+            });
+            ok.is_some_and(type_can_discard)
         },
         _ => true,
     }
@@ -819,7 +829,20 @@ mod tests {
         let discarding =
             expand("gen = pairs()", "fn p(a: u8, b: u8) -> TestResult { todo!() }").unwrap();
         assert!(discarding.contains("__ephyra_check_p"));
-        for output in ["-> bool", "", "-> ()", "-> Result<(), String>"] {
+        for output in ["-> Result<TestResult, String>", "-> io::Result<Result<TestResult, String>>"]
+        {
+            let item = format!("fn p(a: u8, b: u8) {output} {{ todo!() }}");
+            let expanded = expand("gen = pairs(), metrics = m", &item).unwrap();
+            assert!(expanded.contains("__ephyra_check_p"), "{output}");
+        }
+        for output in [
+            "-> bool",
+            "",
+            "-> ()",
+            "-> Result<(), TestResult>",
+            "-> Result<Result<bool, String>, String>",
+            "-> fmt::Result",
+        ] {
             let item = format!("fn p(a: u8, b: u8) {output} {{ todo!() }}");
             let expanded = expand("gen = pairs()", &item).unwrap();
             assert!(!expanded.contains("__ephyra_check_p"), "{output}");
@@ -842,22 +865,29 @@ mod tests {
         assert!(expand("gen = both()", "fn p(#[ephyra(gen = one())] s: String) {}").is_err());
     }
 
-    // `test` here would be this crate's own macro.
     #[::core::prelude::v1::test]
-    fn settings_apply_on_top_of_config_in_any_order() {
-        let item = "fn p(a: u8) {}";
-        let last = "tests = 1, seed = 2, max_size = 3, failures = 4, config = suite()";
-        let first = "config = suite(), failures = 4, max_size = 3, seed = 2, tests = 1";
-        let expanded = expand(last, item).unwrap();
-        assert_eq!(expanded, expand(first, item).unwrap());
-        for setting in ["tests", "seed", "max_size", "failures"] {
-            assert!(expanded.contains(&format!("Config :: {setting} (")), "{expanded}");
+    fn moving_config_preserves_the_expansion() {
+        let item = "fn p(#[ephyra(gen = bytes())] x: u8) -> TestResult { todo!() }";
+        let mut orders = vec![vec!["config = suite()"]];
+        while let Some(mut args) = orders.pop() {
+            // Enumerate every ordered subset of the four settings.
+            for setting in ["tests = 1", "seed = 2", "max_size = 3", "failures = 4"] {
+                if !args.contains(&setting) {
+                    let mut next = args.clone();
+                    next.push(setting);
+                    orders.push(next);
+                }
+            }
+            let first = expand(&args.join(", "), item).unwrap();
+            for i in 1..args.len() {
+                args.swap(i - 1, i);
+                assert_eq!(expand(&args.join(", "), item).unwrap(), first, "{args:?}");
+            }
         }
     }
 
-    // `test` here would be this crate's own macro.
     #[::core::prelude::v1::test]
-    fn arguments_are_given_once() {
+    fn rejects_duplicate_arguments() {
         for key in ["tests", "seed", "max_size", "failures", "config", "search", "gen", "metrics"] {
             let error = expand(&format!("{key} = a, {key} = b"), "fn p(a: u8) {}").unwrap_err();
             assert_eq!(error.to_string(), format!("duplicate `{key}` argument"));

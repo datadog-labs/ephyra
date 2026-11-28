@@ -36,7 +36,7 @@ Constructors in `gens`:
 | `vec(elem)`, then `.len(range)` | One element generator. |
 | `option(g)`, `result(ok, err)` | |
 | `constant(v)`, `pick_from(vec![..])` | |
-| `one_of(vec![g.boxed(), ..])`, `frequency(vec![(w, g.boxed()), ..])` | Call `.boxed()` on the result for a `BoxGen`. |
+| `one_of(vec![g.boxed(), ..])`, `frequency(vec![(w, g.boxed()), ..])` | Call `.boxed()` on the result for a `BoxGen`. Combinators, like `map`: no shrinker, and mutation generates afresh (a value does not say which alternative made it). For alternatives that shrink, use an enum with `#[derive(Arbitrary)]` or `dependent` over an index. |
 | `recursive(depth, leaf, \|inner\| ..)` | A bounded recursive type. |
 | `sized(\|size\| gen)` | Has no shrinker. |
 | `dependent(outer, \|a\| inner)` | Returns `(A, B)`. |
@@ -56,7 +56,7 @@ Combinators (`GenExt`):
 | `.and_then(f)` | No | Rarely; prefer `dependent` |
 | `.iso(forward, back)` | Yes, through a bijection | Newtypes and wrappers |
 | `.dependent(\|a\| gen_b)` | Yes; returns `(A, B)` | A query over a schema, an index into a length |
-| `.filter("why", pred)` | Filters candidates and mutants too; discards after 100 misses | Rare exclusions; construct valid values instead |
+| `.filter("why", pred)` | Filters candidates and mutants too; discards after 100 misses (a panic in code that then gets the rejected value counts as the discard) | Rare exclusions; construct valid values instead |
 | `.with_shrink(f)` | Adds candidates, tried first | A shrinker on the final type |
 | `.with_mutate(f)` | Replaces the mutator | A custom mutator |
 | `.collect::<C>()` | Yes | `Vec<(K, V)>` into a map |
@@ -104,13 +104,16 @@ generator and its support predicate with `#[ephyra::generator(pred, metrics
 
 ## Properties
 
-A property takes the generated value and returns `()`, `bool`,
-`Result<_, E: Debug>` or `TestResult`. A panic anywhere in it, including in
-the code under test, is a failure, with its message and location.
+A property takes the generated value and returns `()`, `bool`, `TestResult`
+or a `Result<_, E: Debug>` of one of these: `Err` is a failure, and `Ok` takes
+the verdict of its value (`Ok(false)` fails). Map an `Ok` value that is no
+verdict to `()`. A panic anywhere in it, including in the code under test, is
+a failure, with its message and location.
 
 - Prefer `()` with `assert!` and `assert_eq!` (which prints both values).
 - Skip inputs that don't apply with `ephyra::assume!(cond)`; too many
-  discards end the run with `GaveUp`.
+  discards end the run with `GaveUp`, and a run that ends with discards and
+  no passing test is reported as `GaveUp` too.
 - Shrinking keeps "the same failure": the same kind and, for a panic, the
   same file and line. Give each check its own `assert!` line so shrinking
   never drifts from one bug to another. An `Err` or `TestResult::fail` from
@@ -120,7 +123,9 @@ the code under test, is a failure, with its message and location.
   inputs has a property.
 - Not caught: stack overflow, `abort`, segmentation faults, infinite loops,
   out-of-memory. Run code that can do these in a child process with a
-  timeout. `Config::timeout_ms` limits the whole run, not one test.
+  timeout. `Config::timeout_ms` limits the whole run, not one test. Panics
+  in an input's own `Debug`, `Clone` or `Drop` and in a sink are not caught
+  either.
 
 ## Running
 
@@ -156,10 +161,9 @@ Environment variables (no recompilation):
 | `EPHYRA_REPORT_JSON=path` | Append each report as a JSON line |
 | `EPHYRA_COVERAGE_HTML=dir` | Write the coverage grid page (instrumented builds) |
 
-A failing input is saved to `.ephyra/regressions/<name>.jsonl` under the
-working directory and replayed first next time; a failure at "iteration 0"
-on a rerun may be that replay. Delete the file, or set
-`EPHYRA_REGRESSIONS=0`, after fixing the bug.
+Ephyra saves failing inputs in `.ephyra/regressions/<name>.jsonl` under the working directory. It replays them before the next search. A failure at "iteration 0" on a rerun may come from that replay.
+
+By default, calls to `check` in the same test share a property name. An input from one generator can look stale to another. Give each property a distinct `Config::name`. Keep the original name for the property that saved the input so it can still replay it.
 
 ## Many failures in one run
 
@@ -171,11 +175,12 @@ let config = Config::default().failures(10);          // or EPHYRA_FAILURES=10
 #[ephyra::test(gen = cases(), failures = 10)]         // the attribute form
 ```
 
-The run goes on until it has `n` distinct failures (or the budget ends).
-Each new failure is shrunk while keeping its signature, remembered as a
-regression, and reported with its own `reproduce:` line; repeats are only
-counted. `report.failures` lists them all (`signature`, `count`, `failure`);
-`report.failure` is still the first.
+The run goes on until it has `n` distinct failures, or its tests or time run
+out; failing inputs count as tests, as passing ones do. Each new failure is
+shrunk while keeping its signature, remembered as a regression, and reported
+with its own `reproduce:` line; repeats are only counted. `report.failures`
+lists them all (`signature`, `count`, `failure`); `report.failure` is still
+the first.
 
 A failure's signature, first match wins:
 
@@ -210,11 +215,9 @@ In code: `report.status` (`Passed`, `Failed`, `GaveUp`, `TimedOut`,
 `report.tests`, `report.iterations`, `report.discarded`, `report.labels`,
 `report.health`, `report.to_json()`.
 
-A passing `#[ephyra::test]` prints its report as well; see it with
-`cargo test -- --show-output`. If the run did not do all it was asked (it
-ignored an `EPHYRA_*` setting, a regression is stale, a `cover` was not met,
-a replay point did not fail), the test says so on standard error, which
-`cargo test` always shows. So does `report.assert_passed()`.
+A passing `#[ephyra::test]` prints the full report to standard output. Use `cargo test -- --show-output` or `cargo test -- --nocapture` to see it.
+
+Both `#[ephyra::test]` and `report.assert_passed()` write selected warnings directly to standard error, even when the Rust test harness hides the report. These include ignored settings, stale regressions, unmet `cover` conditions, and replay points that did not reproduce a failure. Identical warnings about shared settings, coverage, or output appear once per process. To see the full report from `check`, print it yourself.
 
 Health warnings worth acting on (`report.health[i].kind`):
 
@@ -222,6 +225,8 @@ Health warnings worth acting on (`report.health[i].kind`):
 |---|---|
 | `flaky` | The failure didn't reproduce on a rerun, so it wasn't shrunk: look for state, time or threads |
 | `shrink_budget` | Shrinking stopped early; raise `config.shrink.max_steps` |
+| `shrinker_panicked` | The shrinker panicked, so a smaller counterexample may exist; `check_shrinker` finds the panic |
+| `signature_panicked`, `mutator_panicked` | `Config::signature`, or the mutator during localization, panicked; the report goes on without it |
 | `cover` | A `cover(cond, label)` share was below 5% |
 | `coverage_plateau` | Coverage stopped growing: the generator is too narrow |
 | `slow_generation` | Generation dominates the time |
@@ -308,9 +313,9 @@ loops::fuzz(&mut run, &mut pool, 200_000);
    a module path (`mycrate::parser`); it covers the crate's methods too, so
    don't copy the `<...>` of demangled method names. `#[ephyra::test]`
    defaults to the test crate's own name, which is right for tests inside
-   the project and wrong for a separate test crate: check the `coverage:`
-   line of the first report names the crate you meant
-   (`cargo test -- --show-output` shows the report of a passing test).
+   the project and wrong for a separate test crate. Run
+   `cargo test -- --show-output` and check that the `coverage:` line
+   names the crate under test.
 
 Run with one test thread (`RUST_TEST_THREADS=1`): counters are
 process-global. For a file and line view, set `EPHYRA_COVERAGE_HTML=dir` (or

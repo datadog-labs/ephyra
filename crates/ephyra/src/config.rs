@@ -20,11 +20,10 @@
 //! [`check`](crate::check) applies overrides from the environment on top of
 //! the configuration it is given, so a run can be steered without editing
 //! code. Precedence: code < `EPHYRA_CONFIG` file < `EPHYRA_*`
-//! variables. Problems (unknown `EPHYRA_*` names, unparsable values) are
-//! reported as `config_env` health warnings, never silently ignored: when
-//! the run passes, `#[ephyra::test]` and
-//! [`Report::assert_passed`](crate::Report::assert_passed) write them to
-//! standard error, once per process.
+//! variables. Unknown `EPHYRA_*` names and invalid values produce
+//! `config_env` health warnings. On passing runs, `#[ephyra::test]` and
+//! [`Report::assert_passed`](crate::Report::assert_passed) write each
+//! distinct warning to standard error once per process.
 //!
 //! | Variable | Field |
 //! |---|---|
@@ -110,7 +109,8 @@ pub struct Config {
     /// to hold. Discarded inputs do not count. Default 10 000.
     pub tests: u64,
     /// Stop the random phase after this many milliseconds even if fewer than
-    /// `tests` inputs have passed; the report says so. Default none.
+    /// `tests` inputs have passed; the report says so. The run can try at
+    /// least one input, however short the budget. Default none.
     pub budget_ms: Option<u64>,
     /// Seed for the run. `None` picks a fresh random seed; the seed actually
     /// used is always in the report.
@@ -120,7 +120,8 @@ pub struct Config {
     /// many generation attempts at each successive size. Default 100.
     pub max_size: usize,
     /// Give up once more than `max_discard_ratio * tests` inputs have been
-    /// discarded. Default 10.
+    /// discarded. A run that ends earlier, with discarded inputs and no
+    /// passing test, gives up too. Default 10.
     pub max_discard_ratio: f64,
     /// Stop with `TimedOut` after this many milliseconds. Default none.
     pub timeout_ms: Option<u64>,
@@ -136,7 +137,8 @@ pub struct Config {
     /// How many distinct failures to look for. At 1 (the default) the run
     /// stops at the first failure. Above 1 it goes on until it has found
     /// this many failures with distinct signatures (see
-    /// [`signature`](crate::signature)) or the tests or time run out; each
+    /// [`signature`](crate::signature)) or the tests or time run out
+    /// (failing inputs count toward `tests`, as passing ones do); each
     /// is shrunk while keeping its signature, remembered and listed in
     /// [`Report::failures`](crate::Report::failures).
     pub failures: usize,
@@ -560,7 +562,8 @@ impl Config {
     /// Set [`signature`](Self::signature): name each failure with `f`
     /// when the property did not call [`signature`](crate::signature).
     /// Failures with the same name count as one; only matters with
-    /// [`failures`](Self::failures) above 1.
+    /// [`failures`](Self::failures) above 1. A failure on which `f` panics
+    /// is named by default, with a warning in the report.
     ///
     /// ```
     /// use ephyra::{check, gens, Config, TestResult};

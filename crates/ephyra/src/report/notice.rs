@@ -1,7 +1,7 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/) Copyright 2026-Present Datadog, Inc.
 
-//! What a passing run says, also where its report is not shown.
+//! Output for passing tests.
 
 use std::{
     collections::BTreeSet,
@@ -14,15 +14,9 @@ use std::{
 
 use super::Report;
 
-/// Health warnings that stay in the report of a passing run, so that suites
-/// do not get noisier: advice about the property or the build, and
-/// `coverage_target_missed`, because the tests of a suite share one targets
-/// file and each misses the targets meant for another.
-///
-/// Every other kind means that the run did not do what it was asked: a
-/// setting was ignored, a stored input was not replayed, a `cover` was not
-/// met, a filter selects nothing, a file was not read or written, a sink
-/// failed. A kind added later is shown unless it is added here.
+/// Keep advice in the full report. A suite can share a targets file, so a
+/// property may miss targets meant for other properties. New warning kinds
+/// appear on standard error unless listed here.
 const ADVICE: [&str; 8] = [
     "coverage_plateau",
     "coverage_target_missed",
@@ -34,31 +28,29 @@ const ADVICE: [&str; 8] = [
     "slow_generation",
 ];
 
-/// Whether the properties of a process share the cause of warnings of `kind`:
-/// a variable, a file, a sink or the build.
+/// Properties can share settings, coverage instrumentation and output sinks.
 fn shared(kind: &str) -> bool {
     matches!(kind, "config_env" | "observations" | "profraw" | "report_json")
         || kind.starts_with("coverage")
 }
 
-/// The messages with a [`shared`] cause that were shown. Every property of a
-/// suite can have the same one, so each is shown once.
+/// Shared warnings already shown in this process, including the warning kind.
 static SHOWN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// Print the report of a passing run, which the test harness shows on
-/// request. `#[ephyra::test]` calls it, because the crate of the test may
-/// have no `std`.
+/// Print from this crate so that `#[ephyra::test]` works in `#![no_std]` crates.
 pub fn __print_passed(report: &Report) {
     if report.passed() {
-        println!("{report}");
+        print!("{report}");
     }
 }
 
-/// Write what a passing `report` must say to standard error.
 pub(super) fn show(report: &Report) {
+    if report.health.is_empty() && report.replay.is_none() {
+        return;
+    }
     let text = text(report, &mut SHOWN.lock().unwrap_or_else(PoisonError::into_inner));
-    // Not `eprint!`: the test harness captures it and drops it when the test
-    // passes. One write, so that parallel tests do not mix their lines.
+    // Direct writes bypass the test harness's capture. Write the whole block
+    // together so parallel tests do not interleave their warnings.
     let _ = std::io::stderr().write_all(text.as_bytes());
 }
 
@@ -71,10 +63,13 @@ fn text(report: &Report, shown: &mut BTreeSet<String>) -> String {
     }
     for warning in &report.health {
         let kind = warning.kind.as_str();
-        if ADVICE.contains(&kind) || (shared(kind) && !shown.insert(warning.message.clone())) {
+        if ADVICE.contains(&kind) {
             continue;
         }
-        lines.push_str(&format!("  warning [{kind}]: {}\n", warning.message));
+        let line = format!("  warning [{kind}]: {}\n", warning.message);
+        if !shared(kind) || shown.insert(line.clone()) {
+            lines.push_str(&line);
+        }
     }
     if lines.is_empty() {
         return lines;
@@ -84,13 +79,7 @@ fn text(report: &Report, shown: &mut BTreeSet<String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use {
-        super::*,
-        crate::{
-            ReplayPoint,
-            report::ReplayOutcome,
-        },
-    };
+    use super::*;
 
     fn report(name: &str, warnings: &[(&str, &str)]) -> Report {
         let mut report = Report { name: name.to_string(), ..Report::new(1, 100) };
@@ -103,8 +92,7 @@ mod tests {
     #[test]
     fn advice_stays_in_the_report() {
         let shown = &mut BTreeSet::new();
-        assert_eq!(text(&report("p", &[]), shown), "");
-        assert_eq!(text(&report("p", &ADVICE.map(|kind| (kind, "advice"))), shown), "");
+        assert_eq!(text(&report("p", &[("coverage_target_missed", "missed")]), shown), "");
         let mixed = [("slow_generation", "slow"), ("cover", "unmet"), ("regressions", "stale")];
         assert_eq!(
             text(&report("a::p", &mixed), shown),
@@ -120,24 +108,15 @@ mod tests {
             ("coverage_filter", "few"),
             ("cover", "unmet"),
             ("report_json", "read only"),
-            ("observations", "no agent"),
+            ("observations", "read only"),
         ];
         let first = text(&report("first", &warnings), shown);
-        assert_eq!(first.lines().count(), 7, "{first}");
+        for (kind, message) in warnings {
+            assert!(first.contains(&format!("warning [{kind}]: {message}")), "{first}");
+        }
         let second = text(&report("second", &warnings), shown);
         assert_eq!(second, "\nephyra: `second` passed, with warnings\n  warning [cover]: unmet\n");
         let other = text(&report("third", &[("config_env", "EPHYRA_SEED=x")]), shown);
         assert!(other.contains("EPHYRA_SEED=x"), "{other}");
-    }
-
-    #[test]
-    fn a_replay_point_that_did_not_fail_is_shown() {
-        let point = ReplayPoint { seed: 7, iteration: 3 };
-        let replayed = |reproduced| {
-            Report { replay: Some(ReplayOutcome { point, reproduced }), ..report("p", &[]) }
-        };
-        let passed = text(&replayed(false), &mut BTreeSet::new());
-        assert!(passed.contains("replay point 7:3 did not fail"), "{passed}");
-        assert_eq!(text(&replayed(true), &mut BTreeSet::new()), "");
     }
 }

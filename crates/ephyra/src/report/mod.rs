@@ -31,11 +31,14 @@ use crate::config::ReplayPoint;
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub enum Status {
     /// The required number of tests passed (or the time budget ran out
-    /// with every test passing).
+    /// with every test passing). If inputs were discarded, at least one
+    /// other input passed.
     Passed,
     /// A counterexample was found. See [`Report::failure`].
     Failed,
-    /// Too many inputs were discarded. See [`Config::max_discard_ratio`](crate::Config::max_discard_ratio).
+    /// Too many inputs were discarded (see
+    /// [`Config::max_discard_ratio`](crate::Config::max_discard_ratio)), or
+    /// the run ended with discarded inputs and no passing test.
     GaveUp,
     /// The run exceeded [`Config::timeout_ms`](crate::Config::timeout_ms).
     TimedOut,
@@ -92,8 +95,6 @@ pub struct ShrinkStats {
     pub steps: u64,
     /// Candidates accepted.
     pub accepted: u64,
-    /// Candidates skipped because they rendered longer than the current best.
-    pub rejected_not_smaller: u64,
     /// Candidates skipped because they had been seen before.
     pub rejected_seen: u64,
     /// Whether the step or time budget stopped shrinking early.
@@ -522,10 +523,11 @@ impl Report {
     /// Panic with the rendered report unless the property held. Use this at
     /// the end of a `#[test]`.
     ///
-    /// If the property held but the run did not do all it was asked (a
-    /// setting was ignored, a stored input is stale, a `cover` was not met,
-    /// a replay point did not fail), say so on standard error, which the
-    /// test harness shows for a passing test too.
+    /// On success, write selected warnings directly to standard error. These
+    /// include ignored settings, stale regressions, unmet `cover` conditions,
+    /// and replay points that did not reproduce a failure. Warnings shared
+    /// across properties appear once per process. To see the full report of
+    /// a passing run, print it separately.
     #[track_caller]
     pub fn assert_passed(&self) {
         if !self.passed() {

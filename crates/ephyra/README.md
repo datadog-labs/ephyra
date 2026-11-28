@@ -33,11 +33,7 @@ ephyra: FAILED, property returned false
   remembered in .ephyra/regressions/insertion_sort.jsonl
 ```
 
-A passing `#[ephyra::test]` prints its report too;
-`cargo test -- --show-output` shows it. If the run did not do all it was
-asked (it ignored an `EPHYRA_*` setting, a stored regression is stale, a
-`cover` was not met, a replay point did not fail), the test says so on
-standard error, which `cargo test` shows without a flag.
+Use `cargo test -- --show-output` to see the full report of a passing `#[ephyra::test]`. Even without this flag, the test warns on standard error about ignored settings, stale regressions, unmet `cover` conditions, and replay points that did not reproduce a failure.
 
 ## The idea
 
@@ -142,9 +138,10 @@ let report = check(&Config::default().tests(500), gens::vec(gens::int(-50i32..=5
 report.assert_passed();
 ```
 
-Properties may return `bool`, `()`, `Result<_, E: Debug>` or `TestResult`;
-a panic is a failure with its message and location captured. `assume!`
-discards inputs that do not apply.
+Properties may return `bool`, `()`, `TestResult` or a `Result<_, E: Debug>`
+of one of these, where `Ok` takes the verdict of its value; a panic is a
+failure with its message and location captured. `assume!` discards inputs
+that do not apply.
 
 ## Writing your own loop
 
@@ -220,12 +217,12 @@ run is `Aborted`. A counterexample still takes precedence.
 
 A run stops at its first failure. `Config::failures(n)` (or
 `EPHYRA_FAILURES=n`, or `#[ephyra::test(failures = n)]`) lets it go on
-until it has found `n` distinct failures or its tests or time run out.
-Failures are told apart by a signature: by default the panic location, a
-fixed `returned false`, or the error message with its numbers and quoted
-text blanked. A property names its own with `ephyra::signature(name)`,
-and `Config::signature(f)` names the failures the property did not; the
-property's name wins.
+until it has found `n` distinct failures or its tests or time run out;
+failing inputs count as tests, as passing ones do. Failures are told apart
+by a signature: by default the panic location, a fixed `returned false`, or
+the error message with its numbers and quoted text blanked. A property
+names its own with `ephyra::signature(name)`, and `Config::signature(f)`
+names the failures the property did not; the property's name wins.
 
 ```rust
 use ephyra::{check, gens, signature, Config};

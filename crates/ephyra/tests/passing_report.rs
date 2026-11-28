@@ -1,8 +1,8 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/) Copyright 2026-Present Datadog, Inc.
 
-//! What the terminal shows of a passing property. Each test runs one of the
-//! ignored properties below in a child process, under the test harness.
+//! Run the ignored tests in child processes to check what the Rust test
+//! harness shows on stdout and stderr.
 #![cfg(feature = "derive")]
 
 use std::process::Command;
@@ -25,10 +25,21 @@ fn uncovered(x: u8) {
 }
 
 #[cfg(feature = "json")]
-#[ephyra::test(tests = 50, gen = ephyra::gens::constant(2))]
+#[test]
 #[ignore = "run in a child process"]
-fn remembered(x: u8) {
-    let _ = x;
+fn remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = ephyra::regressions::Entry {
+        name: "remembered".into(),
+        seed: 1,
+        iteration: 0,
+        debug: "1".into(),
+        shrunk: None,
+        created: 0,
+    };
+    ephyra::regressions::save(dir.path(), &entry).unwrap();
+    let config = Config::default().tests(50).regressions_dir(dir.path());
+    ephyra::check(&config, ephyra::gens::constant(2u8), |_| true).assert_passed();
 }
 
 /// Standard output and standard error of the test `name`, which must pass.
@@ -54,12 +65,23 @@ fn run(name: &str, flags: &[&str], env: &[(&str, &str)]) -> (String, String) {
 }
 
 #[test]
-fn a_passing_report_is_shown_on_request() {
-    let (stdout, stderr) = run("quiet", &[], &[]);
-    assert!(!stdout.contains("ephyra:") && !stderr.contains("ephyra:"), "{stdout}\n{stderr}");
-    for flag in ["--nocapture", "--show-output"] {
-        let (stdout, _) = run("quiet", &[flag], &[]);
-        assert!(stdout.contains("ephyra: ok, 50 tests passed"), "{stdout}");
+fn passing_output_follows_harness_flags() {
+    // Exercise every capture mode with and without a property warning.
+    for name in ["quiet", "uncovered"] {
+        for flags in [&[][..], &["--nocapture"], &["--show-output"]] {
+            let (stdout, stderr) = run(name, flags, &[]);
+            if flags.is_empty() {
+                assert!(!stdout.contains("ephyra:"), "{stdout}");
+            } else {
+                assert!(stdout.contains("ephyra: ok, 50 tests passed"), "{stdout}");
+                assert_eq!(stdout.contains("warning [cover]"), name == "uncovered", "{stdout}");
+            }
+            if name == "uncovered" {
+                assert!(stderr.contains("warning [cover]"), "{stderr}");
+            } else {
+                assert!(!stderr.contains("ephyra:"), "{stderr}");
+            }
+        }
     }
 }
 
@@ -82,13 +104,9 @@ fn warnings_about_what_was_asked_are_not_captured() {
 #[cfg(feature = "json")]
 #[test]
 fn a_stale_regression_is_not_captured() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = Config::default().name("remembered").regressions_dir(dir.path());
-    let report = ephyra::check(&config, ephyra::gens::constant(1u8), |_| false);
-    assert!(report.regressions.saved, "{report}");
-
-    let dir = dir.path().to_str().unwrap();
-    let (_, stderr) = run("remembered", &[], &[("EPHYRA_REGRESSIONS_DIR", dir)]);
+    let (stdout, stderr) = run("remembered", &["--show-output"], &[]);
+    assert!(!stdout.contains("ephyra:"), "{stdout}");
     assert!(stderr.contains("ephyra: `remembered` passed, with warnings"), "{stderr}");
     assert!(stderr.contains("no longer matches the generator"), "{stderr}");
+    assert!(!stderr.contains("low_distinct_inputs"), "{stderr}");
 }

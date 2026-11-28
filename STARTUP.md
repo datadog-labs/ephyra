@@ -71,21 +71,19 @@ all of them.
 
 To find many bugs in one long run instead of stopping at the first, set
 `Config::failures(n)` (or `EPHYRA_FAILURES=n`): the run goes on until it has
-`n` distinct failures, shrinks each one and reports each with its own replay
-line. Failures are told apart by where the property panicked; name them
-yourself with `ephyra::signature("display not reparsable: SHOW")` inside the
-property, or with `Config::signature`, when one assertion covers many causes.
+`n` distinct failures or its tests or time run out, shrinks each one and
+reports each with its own replay line. Failures are told apart by where the
+property panicked; name them yourself with
+`ephyra::signature("display not reparsable: SHOW")` inside the property, or
+with `Config::signature`, when one assertion covers many causes.
 
 Short runs find shallow bugs. Once the properties pass a quick run, run
 them longer and in the background, with several seeds (`EPHYRA_SEED`) and a
 time budget (`EPHYRA_BUDGET_MS`). With the `coverage` feature
 (`RUSTFLAGS="-C instrument-coverage"`, one test thread), reports say which
-functions and lines were never reached: that is where to aim next. From a
-separate test crate, set `EPHYRA_COVERAGE_FILTER=<crate under test>` (the
-default tracks the test crate itself), and check in the report (see that of a
-passing test with `cargo test -- --show-output`) that the `coverage:`
-line names that crate; `.ephyra/coverage/<property>.html` shows files and
-lines.
+functions and lines were never reached: that is where to aim next.
+
+From a separate test crate, set `EPHYRA_COVERAGE_FILTER=<crate under test>`. The default tracks the test crate itself. Use `cargo test -- --show-output` to see the report of a passing `#[ephyra::test]`. Check that the `coverage:` line names the crate under test. Open `.ephyra/coverage/<property>.html` to see files and lines.
 
 ## 5. When a property fails
 

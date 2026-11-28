@@ -1,0 +1,22 @@
+{
+ "id": "silent-passing-report",
+ "title": "Passing tests hide ignored settings and other warnings",
+ "class": "report-visibility",
+ "symptom": "missing-output",
+ "issue": null,
+ "cause": "Passing tests discarded the report and never wrote warnings outside the test harness's capture.",
+ "reported_by": "Bruno Volpato, #82",
+ "fixed_by": "Bruno Volpato, #82",
+ "oracles": [
+  {
+   "target": "test:passing_report",
+   "name": "passing_output_follows_harness_flags"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:passing_report",
+   "name": "warnings_about_what_was_asked_are_not_captured"
+  }
+ ]
+}

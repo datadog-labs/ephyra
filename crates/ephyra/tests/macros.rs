@@ -4,12 +4,9 @@
 //! Integration tests for `#[derive(Arbitrary)]` and `#[ephyra::test]`.
 #![cfg(feature = "derive")]
 
-use std::{
-    cell::RefCell,
-    sync::atomic::{
-        AtomicUsize,
-        Ordering,
-    },
+use std::sync::atomic::{
+    AtomicUsize,
+    Ordering,
 };
 
 use ephyra::{
@@ -196,30 +193,30 @@ fn config_expression_is_accepted(a: u8, b: u8) -> Result<(), String> {
     }
 }
 
-thread_local! {
-    static INPUTS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+fn next_limit() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-#[ephyra::test(tests = 5, seed = 8, config = Config::default().no_regressions())]
-fn settings_before_config_apply(x: u64) {
-    INPUTS.with_borrow_mut(|inputs| inputs.push(x));
-}
-
-#[ephyra::test(config = Config::default().no_regressions(), seed = 8, tests = 5)]
-fn settings_after_config_apply(x: u64) {
-    INPUTS.with_borrow_mut(|inputs| inputs.push(x));
-}
-
-#[test]
-fn settings_apply_on_top_of_config_in_any_order() {
-    let [before, after] = [settings_before_config_apply, settings_after_config_apply].map(|run| {
-        INPUTS.take();
-        run();
-        INPUTS.take()
-    });
-    assert_eq!(before.len(), 5);
-    assert_eq!(before, after, "the seed applies");
-}
+#[ephyra::test(
+    tests = 5,
+    failures = next_limit(),
+    config = Config::default().tests(2).seed(1).name("suite").no_regressions(),
+    max_size = next_limit(),
+    seed = 8,
+    search = |run| {
+        while run.wants_more() {
+            let input = run.draw().unwrap();
+            run.test(&input);
+        }
+        let report = run.report();
+        assert_eq!(report.tests, 5);
+        assert_eq!(report.seed, 8);
+        assert_eq!(report.max_size, 2, "failures is evaluated before max_size");
+        assert_eq!(report.name, "suite");
+    }
+)]
+fn settings_override_config_in_written_order(_value: u8) {}
 
 #[ephyra::test(
     config = Config::default().seed(4).tests(4).no_regressions(),

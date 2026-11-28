@@ -87,7 +87,8 @@ pub(crate) use self::{
 /// Run `property` against inputs from `generator` until [`Config::tests`]
 /// inputs pass, one fails, too many are discarded, or a time limit elapses.
 /// With [`Config::failures`] above 1, a failure does not end the run until
-/// that many distinct failures are found (see [`signature`](crate::signature)).
+/// that many distinct failures are found (see [`signature`](crate::signature)),
+/// and failing inputs count toward [`Config::tests`] as passing ones do.
 ///
 /// Before random testing, an explicit replay point ([`Config::replay`] or
 /// `EPHYRA_REPLAY`) and any stored regressions for this property are
@@ -194,7 +195,7 @@ fn property_name(config: &Config) -> String {
 /// distinct failures: [`test`](Self::test) keeps the first failure of each
 /// new signature, and [`wants_more`](Self::wants_more) shrinks, remembers
 /// and records it, then lets the loop go on until that many are found or
-/// the budget ends. A loop that shrinks by hand calls
+/// the tests or time run out. A loop that shrinks by hand calls
 /// [`shrink`](Self::shrink), [`reproduces`](Self::reproduces) or
 /// [`shrunk_to`](Self::shrunk_to) when a failed test leaves
 /// [`failure`](Self::failure) set, before the next `wants_more`.
@@ -229,6 +230,9 @@ pub struct Run<G: Gen, P> {
     /// Also the run's seed and property name.
     report: Report,
     started: Instant,
+    /// Whether the time budget ran out before the first input and the run
+    /// was let on, once, to try one.
+    overtime: bool,
     seen: HashSet<u64>,
     generated: u64,
     pool: Pool<G::Value>,
@@ -245,6 +249,8 @@ pub struct Run<G: Gen, P> {
     /// With `Config::failures` above 1: the signatures found, in order,
     /// with how many failures had each.
     distinct: Vec<(exec::Signature, u64)>,
+    /// Failing inputs of the search, which count toward `Config::tests`.
+    failed: u64,
     /// Mutations made through [`mutate`](Self::mutate), for the target
     /// summary of hand-written loops.
     mutations: u64,
@@ -268,7 +274,9 @@ where
     /// report begun.
     pub fn new(config: &Config, generator: G, property: P) -> Self {
         let (config, problems) = config.clone().apply_env_vars(std::env::vars());
-        let seed = config.seed.unwrap_or_else(random_seed);
+        // With a replay point and no seed, the point's seed: it is the run the report's
+        // "rerun the whole search" line and `Report::seed` must name (#98).
+        let seed = config.seed.or(config.replay.map(|p| p.seed)).unwrap_or_else(random_seed);
         let mut report = Report {
             name: property_name(&config),
             run: crate::report::RunSpec::current(),
@@ -291,7 +299,11 @@ where
         }
         sinks.extend(crate::sink::open(&crate::sink::RunInfo { property: &report.name, seed }));
         let naming = (config.failures > 1).then(|| {
-            Naming { name: config.signature.clone(), limit: config.report.truncate_debug_at }
+            Naming {
+                name: config.signature.clone(),
+                limit: config.report.truncate_debug_at,
+                panicked: None,
+            }
         });
         #[cfg_attr(not(feature = "coverage"), allow(unused_mut))]
         let mut run = Run {
@@ -302,6 +314,7 @@ where
             exec: Exec { property, coverage: CoverageState::default(), sinks, naming },
             report,
             started: Instant::now(),
+            overtime: false,
             seen: HashSet::new(),
             generated: 0,
             covers: BTreeMap::new(),
@@ -309,6 +322,7 @@ where
             rng: ChaCha8Rng::seed_from_u64(mix(seed, u64::MAX - 1)),
             pending: None,
             distinct: Vec::new(),
+            failed: 0,
             mutations: 0,
             shrinking: None,
             #[cfg(feature = "coverage")]
@@ -355,11 +369,18 @@ where
         } else if self.pending.is_some() {
             self.fail();
         }
-        if let Some(error) = search_error {
-            self.report.search_error(error);
+        // Whatever ended the search, discards alone are not a pass.
+        if self.report.status == Status::Passed
+            && self.report.tests == 0
+            && self.report.discarded > 0
+        {
+            self.report.status = Status::GaveUp;
         }
         if self.report.target.is_none() && self.mutations > 0 {
             self.report.target = self.target_summary(self.mutations);
+        }
+        if let Some(error) = search_error {
+            self.report.search_error(error);
         }
         self.summarize();
         #[cfg(feature = "coverage")]
