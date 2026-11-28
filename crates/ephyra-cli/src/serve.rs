@@ -110,8 +110,7 @@ pub struct Options {
     pub port: u16,
     /// Extra arguments for every cargo invocation, e.g. `--features coverage`.
     pub cargo_args: Vec<String>,
-    /// Append `-C instrument-coverage` to the rustc flags cargo would use for
-    /// runs, exported or from its configuration. Default true.
+    /// Add `-C instrument-coverage` to Cargo's rustc flags. Defaults to true.
     pub instrument: bool,
     /// `CARGO_TARGET_DIR` for runs. Default: the environment's, else
     /// `target/cov`, so instrumented builds do not evict the normal ones.
@@ -676,8 +675,7 @@ pub(crate) fn absolute(path: &Path, base: &Path) -> PathBuf {
 
 /// The environment every run gets, as `(name, value)` for the log. Saved
 /// failures are part of the project, not artifacts of a run, so they stay
-/// where `cargo test` keeps them. `say` gets a line when cargo is slow to tell
-/// the build flags, or does not tell them.
+/// where `cargo test` keeps them. `say` reports Cargo lock waits and warnings.
 pub(crate) fn run_env(options: &Options, say: &dyn Fn(String)) -> Vec<(String, String)> {
     // An unknown working directory leaves the paths relative, as given.
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -698,17 +696,21 @@ pub(crate) fn run_env(options: &Options, say: &dyn Fn(String)) -> Vec<(String, S
         absolute(&options.resolved_target_dir(), &cwd).display().to_string(),
     ));
     env.extend(options.environment.iter().cloned());
-    if options.instrument {
-        let variable = instrumented_rustflags(options, &dir, say);
+    if options.instrument
+        && let Some(variable) = instrumented_rustflags(options, &dir, say)
+    {
         env.retain(|(name, _)| *name != variable.0);
         env.push(variable);
     }
     env
 }
 
-/// The variable that has cargo build with the rustc flags it would use, looked
-/// up in its order, and `-C instrument-coverage`.
-fn instrumented_rustflags(options: &Options, dir: &Path, say: &dyn Fn(String)) -> (String, String) {
+/// Preserve Cargo's flag precedence when adding instrumentation.
+fn instrumented_rustflags(
+    options: &Options,
+    dir: &Path,
+    say: &dyn Fn(String),
+) -> Option<(String, String)> {
     let exported = |name: &str| {
         let given = options.environment.iter().rev().find(|(given, _)| given == name);
         given.map(|(_, value)| value.clone()).or_else(|| std::env::var(name).ok())
@@ -722,19 +724,24 @@ fn instrumented_rustflags(options: &Options, dir: &Path, say: &dyn Fn(String)) -
         },
         (None, None) => configured_rustflags(options, dir, say),
     };
-    let mut flags = flags.unwrap_or_else(|| {
-        say("  could not read rustflags from cargo's configuration; building without them".into());
-        Vec::new()
-    });
-    if !flags.iter().any(|flag| flag.contains("instrument-coverage")) {
-        flags.extend(["-C", "instrument-coverage"].map(String::from));
+    let Some(mut flags) = flags else {
+        // Setting either variable here would hide configured flags and could skip tests.
+        say("warning: could not resolve Cargo's rustflags. \
+             Running without adding coverage instrumentation."
+            .into());
+        return None;
+    };
+    // The last setting wins, even if an earlier flag disabled coverage.
+    let coverage = ["-C", "instrument-coverage"].map(String::from);
+    if !flags.ends_with(&coverage) {
+        flags.extend(coverage);
     }
-    // Cargo splits `RUSTFLAGS` at spaces, and ignores it when the other is set.
+    // Cargo splits `RUSTFLAGS` at spaces and ignores it if the encoded variable is set.
     let spaced = |flag: &String| flag.is_empty() || flag.contains(char::is_whitespace);
     if encoded.is_some() || flags.iter().any(spaced) {
-        ("CARGO_ENCODED_RUSTFLAGS".to_string(), flags.join("\x1f"))
+        Some(("CARGO_ENCODED_RUSTFLAGS".to_string(), flags.join("\x1f")))
     } else {
-        ("RUSTFLAGS".to_string(), flags.join(" "))
+        Some(("RUSTFLAGS".to_string(), flags.join(" ")))
     }
 }
 
@@ -746,8 +753,8 @@ fn decoded(flags: &str) -> Vec<String> {
     flags.split('\x1f').map(String::from).collect()
 }
 
-/// A package to ask cargo for rustc flags with: cargo tells its build script,
-/// and repeats to us, in hexadecimal, what the script passes on.
+/// Cargo supplies the resolved flags to build scripts. Hex encoding preserves
+/// whitespace and separators in the line-based build script output.
 const PROBE: [(&str, &str); 4] = [
     (
         "Cargo.toml",
@@ -772,31 +779,41 @@ fn main() {
     (".gitignore", "*\n"),
 ];
 
-/// The rustc flags in cargo's configuration: its files, `CARGO_*` variables
-/// and `--config`, for the target it builds. `None` when cargo does not tell,
-/// or when it builds several targets with different flags.
+/// Ask Cargo to resolve the configuration for the requested targets.
+/// One environment variable can only represent flags shared by all targets.
 fn configured_rustflags(
     options: &Options,
     dir: &Path,
     say: &dyn Fn(String),
 ) -> Option<Vec<String>> {
-    // Not in the target directory, which cargo marks as a cache if it creates it.
+    // Let Cargo create the target directory so it can mark it as a cache.
     let probe = dir.join("rustflags");
-    fs::create_dir_all(&probe).ok()?;
+    if !probe.exists() {
+        // Publish the complete package at once if other runs share this directory.
+        fs::create_dir_all(dir).ok()?;
+        let pending = dir.join(format!("rustflags.{}", std::process::id()));
+        fs::create_dir(&pending).ok()?;
+        let installed = PROBE
+            .iter()
+            .try_for_each(|(name, text)| fs::write(pending.join(name), text))
+            .and_then(|()| fs::rename(&pending, &probe));
+        if installed.is_err() {
+            let _ = fs::remove_dir_all(&pending);
+        }
+    }
     for (name, text) in PROBE {
         let path = probe.join(name);
-        if fs::read_to_string(&path).is_ok_and(|written| written == text) {
-            continue;
+        if !fs::read_to_string(&path).is_ok_and(|written| written == text) {
+            say(format!(
+                "  cannot reuse {}. Choose another artifact directory with --dir.",
+                path.display()
+            ));
+            return None;
         }
-        // Renamed into place, for another run that asks at the same time.
-        let new = probe.join(format!("{name}.{}", std::process::id()));
-        fs::write(&new, text).and_then(|()| fs::rename(&new, &path)).ok()?;
     }
-    // The configuration is that of the working directory, not of the package,
-    // and can name the project's own lockfile and build directory. Cargo runs
-    // what it finds in a build directory, so this is the one of the run: the
-    // artifact directory can come from elsewhere. Paths stay relative when they
-    // are given so, because cargo refuses braces in these settings.
+    // Cargo reads configuration from the working directory. Keep the probe's
+    // lockfile separate from the project's, and its compiled build script in
+    // the run's target directory. The artifact directory may come from elsewhere.
     let target_dir = options.resolved_target_dir();
     let own = |key: &str, path: &Path| {
         Some(["--config".to_string(), format!("{key}={}", Value::from(path.to_str()?))])
@@ -821,8 +838,11 @@ fn configured_rustflags(
             say(line);
         }
     }
-    let _ = cargo.wait();
+    let status = cargo.wait().ok()?;
     let messages = messages.join().ok()?.ok()?;
+    if !status.success() {
+        return None;
+    }
     let mut flags = messages
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -841,10 +861,14 @@ fn from_hex(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The cargo arguments among `args` that its rustc flags depend on.
+/// Forward target and configuration options and honor network restrictions.
 fn configuration_args(args: &[String]) -> Vec<String> {
     let mut selected = Vec::new();
     let mut args = args.iter().take_while(|arg| *arg != "--");
+    // Even a frozen project build may need to create the probe's own lockfile.
+    if args.clone().any(|arg| arg == "--offline" || arg == "--frozen") {
+        selected.push("--offline".to_string());
+    }
     while let Some(arg) = args.next() {
         if arg == "--target" || arg == "--config" {
             selected.push(arg.clone());

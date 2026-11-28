@@ -291,11 +291,7 @@ loops::fuzz(&mut run, &mut pool, 200_000);
    LLVM_PROFILE_FILE = { value = "target/profraw/%m_%p.profraw", relative = true }
    ```
 
-   An exported `RUSTFLAGS` overrides `[build] rustflags` and coverage turns
-   off silently: check `echo "$RUSTFLAGS"`, and if it is set, add the flag
-   there. The `ephyra` command adds the flag itself, to whichever of the two
-   cargo uses. Point `LLVM_PROFILE_FILE` away from the code under test, or
-   build scripts leave `default_*.profraw` files in its source directories.
+   With `cargo test`, include the flag in the [source of rustflags that Cargo uses](https://doc.rust-lang.org/cargo/reference/config.html#buildrustflags). For example, an exported `RUSTFLAGS` overrides `build.rustflags`, and `CARGO_ENCODED_RUSTFLAGS` overrides both. The `ephyra` CLI adds the flag by default. Point `LLVM_PROFILE_FILE` away from the code under test to keep build scripts from leaving `default_*.profraw` files in the source directories.
 3. Say which crate to track when the code under test is another crate
    (a separate test crate): `config.coverage.filter = "mycrate".into();` or
    `EPHYRA_COVERAGE_FILTER=mycrate`. Use the crate name with underscores, or

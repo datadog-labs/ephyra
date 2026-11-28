@@ -3,8 +3,8 @@
 
 //! `ephyra test` end to end, on a throwaway consumer package: it runs the
 //! project as `cargo test` does.
-#![cfg(unix)]
 
+#[cfg(unix)]
 mod common;
 
 use std::{
@@ -47,6 +47,7 @@ fn run(command: &mut Command) -> (Option<i32>, String) {
     (status.code(), output)
 }
 
+#[cfg(unix)]
 #[test]
 fn saved_failures_stay_where_cargo_test_keeps_them() {
     let dir = tempfile::tempdir().unwrap();
@@ -70,9 +71,7 @@ fn saved_failures_stay_where_cargo_test_keeps_them() {
     assert!(chosen.join("never.jsonl").exists(), "{output}");
 }
 
-/// Instrumented builds get the rustc flags of a plain `cargo test`, wherever
-/// cargo takes them from, and `-C instrument-coverage`. To find them out does
-/// not change the project.
+/// The consumer's build script sees Cargo's effective flags plus instrumentation.
 #[test]
 fn builds_add_instrumentation_to_the_flags_cargo_uses() {
     let dir = tempfile::tempdir().unwrap();
@@ -94,7 +93,7 @@ fn builds_add_instrumentation_to_the_flags_cargo_uses() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let config = "[build]\nrustflags=[\"--cfg\", \"words=\\\"one two\\\"\"]\n";
+    let config = r#"build.rustflags = ['--cfg', 'words="with instrument-coverage"']"#;
     let target = ["--config", "target.'cfg(all())'.rustflags=[\"--cfg\", \"of_the_target\"]"];
     let built = root.join("built");
     let exported = ("RUSTFLAGS", "--cfg a");
@@ -103,10 +102,16 @@ fn builds_add_instrumentation_to_the_flags_cargo_uses() {
     for (config, arguments, variables, flags) in [
         ("", &[][..], &[][..], ""),
         // Each of these replaces what comes before it.
-        (config, &["--locked"], &[], "--cfg|words=\"one two\"|"),
+        (config, &["--locked"], &[], "--cfg|words=\"with instrument-coverage\"|"),
         (config, &target, &[], "--cfg|of_the_target|"),
         (config, &target, &[exported], "--cfg|a|"),
         (config, &target, &[exported, encoded], "--cfg|words=\"b c\"|"),
+        (
+            "build.rustflags = ['-Cinstrument-coverage=off']",
+            &["--offline", "--frozen"],
+            &[],
+            "-Cinstrument-coverage=off|",
+        ),
     ] {
         fs::write(root.join(".cargo/config.toml"), config).unwrap();
         let (code, output) = run(without_flags(root)
@@ -129,11 +134,27 @@ fn builds_add_instrumentation_to_the_flags_cargo_uses() {
 }
 
 #[test]
-fn a_run_goes_on_when_cargo_does_not_tell_its_flags() {
+fn an_unavailable_probe_keeps_configured_tests_and_existing_files() {
     let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='gated'\nversion='0.0.0'\nedition='2024'\n[lib]\npath='lib.rs'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("lib.rs"),
+        "#![allow(unexpected_cfgs)]\n#[cfg(gated)]\n#[test]\nfn gated() { panic!(\"gated test ran\"); }",
+    )
+    .unwrap();
+    let probe = root.join(".ephyra/rustflags");
+    fs::create_dir_all(&probe).unwrap();
+    fs::write(probe.join("Cargo.toml"), "# belongs to the user").unwrap();
+
     let (code, output) =
-        run(without_flags(dir.path()).args(["--cargo", "/bin/echo", "--test", "props"]));
-    assert_eq!(code, Some(0), "{output}");
-    assert!(output.contains("could not read rustflags from cargo's configuration"), "{output}");
-    assert!(output.contains("\ntest --test props\n"), "{output}");
+        run(without_flags(root).args(["--lib", "--config", "build.rustflags=['--cfg=gated']"]));
+    assert_eq!(code, Some(101), "{output}");
+    assert!(output.contains("gated test ran"), "{output}");
+    assert!(output.contains("without adding coverage instrumentation"), "{output}");
+    assert_eq!(fs::read_to_string(probe.join("Cargo.toml")).unwrap(), "# belongs to the user");
 }
