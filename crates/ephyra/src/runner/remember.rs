@@ -152,8 +152,8 @@ where
                     self.report.warn(
                         "regressions",
                         format!(
-                            "stored input {point} no longer matches the generator (stored {}, regenerated {debug}); \
-                             delete the entry or rerun the property",
+                            "stored input {point} no longer matches the generator (stored {}, regenerated {debug}). \
+                             If multiple checks share a name, give each a distinct Config::name",
                             entry.debug
                         ),
                     );

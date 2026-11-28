@@ -33,11 +33,7 @@ ephyra: FAILED, property returned false
   remembered in .ephyra/regressions/insertion_sort.jsonl
 ```
 
-A passing `#[ephyra::test]` prints its report too;
-`cargo test -- --show-output` shows it. If the run did not do all it was
-asked (it ignored an `EPHYRA_*` setting, a stored regression is stale, a
-`cover` was not met, a replay point did not fail), the test says so on
-standard error, which `cargo test` shows without a flag.
+Use `cargo test -- --show-output` to see the full report of a passing `#[ephyra::test]`. Even without this flag, the test warns on standard error about ignored settings, stale regressions, unmet `cover` conditions, and replay points that did not reproduce a failure.
 
 ## The idea
 

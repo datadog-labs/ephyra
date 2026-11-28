@@ -521,10 +521,11 @@ impl Report {
     /// Panic with the rendered report unless the property held. Use this at
     /// the end of a `#[test]`.
     ///
-    /// If the property held but the run did not do all it was asked (a
-    /// setting was ignored, a stored input is stale, a `cover` was not met,
-    /// a replay point did not fail), say so on standard error, which the
-    /// test harness shows for a passing test too.
+    /// On success, write selected warnings directly to standard error. These
+    /// include ignored settings, stale regressions, unmet `cover` conditions,
+    /// and replay points that did not reproduce a failure. Warnings shared
+    /// across properties appear once per process. To see the full report of
+    /// a passing run, print it separately.
     #[track_caller]
     pub fn assert_passed(&self) {
         if !self.passed() {

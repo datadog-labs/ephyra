@@ -522,10 +522,9 @@ fn expand_arbitrary(input: DeriveInput) -> syn::Result<TokenStream2> {
 /// return anything `Testable`. Other attributes (such as `#[ignore]`) are
 /// kept.
 ///
-/// A failing run panics with its report. A passing run prints it
-/// (`cargo test -- --show-output` or `-- --nocapture` shows it). If the run
-/// did not do all it was asked, `Report::assert_passed` also says so on
-/// standard error.
+/// A failing run panics with its report. To see a passing run's report, use
+/// `cargo test -- --show-output` or `cargo test -- --nocapture`. Even without
+/// these flags, `Report::assert_passed` writes selected warnings to standard error.
 ///
 /// With coverage on, an empty `Config::coverage.filter` becomes the
 /// package name (dashes as underscores), which covers the library when the

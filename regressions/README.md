@@ -54,6 +54,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
 | [`settings-before-config-ignored`](settings-before-config-ignored) | #55 | config-precedence | Doğaç Eldenk | Bruno Volpato (#81) |
+| [`silent-passing-report`](silent-passing-report) | | report-visibility | Bruno Volpato | Bruno Volpato (#82) |
 
 Each property covers a class of bugs.
 
@@ -66,6 +67,7 @@ Each property covers a class of bugs.
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
   report bugs.
 - [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) checks that moving `config` among the settings leaves the generated test and strategy check unchanged.
+- [`passing_output_follows_harness_flags`](../crates/ephyra/tests/passing_report.rs) checks that the Rust test harness shows passing reports on request and unmet `cover` warnings in every capture mode.
 
 ## An entry
 

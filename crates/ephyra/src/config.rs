@@ -20,11 +20,10 @@
 //! [`check`](crate::check) applies overrides from the environment on top of
 //! the configuration it is given, so a run can be steered without editing
 //! code. Precedence: code < `EPHYRA_CONFIG` file < `EPHYRA_*`
-//! variables. Problems (unknown `EPHYRA_*` names, unparsable values) are
-//! reported as `config_env` health warnings, never silently ignored: when
-//! the run passes, `#[ephyra::test]` and
-//! [`Report::assert_passed`](crate::Report::assert_passed) write them to
-//! standard error, once per process.
+//! variables. Unknown `EPHYRA_*` names and invalid values produce
+//! `config_env` health warnings. On passing runs, `#[ephyra::test]` and
+//! [`Report::assert_passed`](crate::Report::assert_passed) write each
+//! distinct warning to standard error once per process.
 //!
 //! | Variable | Field |
 //! |---|---|

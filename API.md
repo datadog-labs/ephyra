@@ -161,10 +161,9 @@ Environment variables (no recompilation):
 | `EPHYRA_REPORT_JSON=path` | Append each report as a JSON line |
 | `EPHYRA_COVERAGE_HTML=dir` | Write the coverage grid page (instrumented builds) |
 
-A failing input is saved to `.ephyra/regressions/<name>.jsonl` under the
-working directory and replayed first next time; a failure at "iteration 0"
-on a rerun may be that replay. Delete the file, or set
-`EPHYRA_REGRESSIONS=0`, after fixing the bug.
+Ephyra saves failing inputs in `.ephyra/regressions/<name>.jsonl` under the working directory. It replays them before the next search. A failure at "iteration 0" on a rerun may come from that replay.
+
+By default, calls to `check` in the same test share a property name. An input from one generator can look stale to another. Give each property a distinct `Config::name`. Keep the original name for the property that saved the input so it can still replay it.
 
 ## Many failures in one run
 
@@ -216,11 +215,9 @@ In code: `report.status` (`Passed`, `Failed`, `GaveUp`, `TimedOut`,
 `report.tests`, `report.iterations`, `report.discarded`, `report.labels`,
 `report.health`, `report.to_json()`.
 
-A passing `#[ephyra::test]` prints its report as well; see it with
-`cargo test -- --show-output`. If the run did not do all it was asked (it
-ignored an `EPHYRA_*` setting, a regression is stale, a `cover` was not met,
-a replay point did not fail), the test says so on standard error, which
-`cargo test` always shows. So does `report.assert_passed()`.
+A passing `#[ephyra::test]` prints the full report to standard output. Use `cargo test -- --show-output` or `cargo test -- --nocapture` to see it.
+
+Both `#[ephyra::test]` and `report.assert_passed()` write selected warnings directly to standard error, even when the Rust test harness hides the report. These include ignored settings, stale regressions, unmet `cover` conditions, and replay points that did not reproduce a failure. Identical warnings about shared settings, coverage, or output appear once per process. To see the full report from `check`, print it yourself.
 
 Health warnings worth acting on (`report.health[i].kind`):
 
@@ -315,9 +312,9 @@ loops::fuzz(&mut run, &mut pool, 200_000);
    a module path (`mycrate::parser`); it covers the crate's methods too, so
    don't copy the `<...>` of demangled method names. `#[ephyra::test]`
    defaults to the test crate's own name, which is right for tests inside
-   the project and wrong for a separate test crate: check the `coverage:`
-   line of the first report names the crate you meant
-   (`cargo test -- --show-output` shows the report of a passing test).
+   the project and wrong for a separate test crate. Run
+   `cargo test -- --show-output` and check that the `coverage:` line
+   names the crate under test.
 
 Run with one test thread (`RUST_TEST_THREADS=1`): counters are
 process-global. For a file and line view, set `EPHYRA_COVERAGE_HTML=dir` (or
