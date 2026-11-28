@@ -250,8 +250,9 @@ fn decode_filenames(blob: &[u8], version: u32) -> Result<Vec<String>, String> {
     for _ in 0..count {
         let (len, next) = uleb(&raw, at)?;
         let bytes = raw.get(next..next + len as usize).ok_or("truncated file name")?;
-        // Forward slashes on every platform, as in panic sites.
-        names.push(String::from_utf8_lossy(bytes).replace('\\', "/"));
+        // The grid opens these paths, so preserve literal backslashes on Unix.
+        let name = String::from_utf8_lossy(bytes);
+        names.push(if cfg!(windows) { name.replace('\\', "/") } else { name.into_owned() });
         at = next + len as usize;
     }
     // Version 6 and later put the compilation directory first and store
@@ -521,11 +522,20 @@ mod tests {
         assert_eq!(f.eval(Counter::Sub(0), &[1, 4]), 0, "differences saturate");
     }
 
+    #[cfg(windows)]
     #[test]
     fn windows_file_names_get_forward_slashes() {
         let blob = filenames_blob(&[r"D:\work\", r"src\lib.rs", r"C:\dep\src\lib.rs"]);
         let names = decode_filenames(&blob, 6).unwrap();
         assert_eq!(names, ["D:/work/", "D:/work/src/lib.rs", "C:/dep/src/lib.rs"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn literal_backslashes_in_file_names_survive() {
+        let blob = filenames_blob(&["/work", r"src/a\b.rs", "src/a/b.rs"]);
+        let names = decode_filenames(&blob, 6).unwrap();
+        assert_eq!(names, ["/work", r"/work/src/a\b.rs", "/work/src/a/b.rs"]);
     }
 
     #[test]
