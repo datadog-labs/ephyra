@@ -329,8 +329,7 @@ where
         #[cfg(feature = "coverage")]
         {
             run.lease = run.enable_coverage();
-            // The time limits are for the run, not for waiting until other
-            // runs have released the coverage lock.
+            // Coverage setup can wait for another run to release the process-wide lock.
             run.started = Instant::now();
         }
         run

@@ -365,16 +365,41 @@ fn time_budget_stops_the_random_phase() {
 fn waiting_for_the_coverage_lock_does_not_use_up_the_time_limits() {
     let limit = std::time::Duration::from_millis(500);
     let other_run = crate::coverage::lock();
-    let budget = std::thread::spawn(move || check(&cfg().budget(limit), gens::bool(), |_| false));
+    // An expired budget still allows the first input (size 0). The second fails.
+    let budget = std::thread::spawn(move || {
+        check(&cfg().budget(limit), |s: &mut Source| s.size(), |size| size == 0)
+    });
     let timeout =
         std::thread::spawn(move || check(&cfg().tests(8).timeout(limit), gens::bool(), |_| true));
     std::thread::sleep(limit * 2);
     drop(other_run);
-    let report = budget.join().unwrap();
-    assert_eq!(report.status, Status::Failed, "{report}");
-    let report = timeout.join().unwrap();
-    assert_eq!(report.status, Status::Passed, "{report}");
-    assert!(report.duration < limit * 2, "{report}");
+    let budget = budget.join().unwrap();
+    let timeout = timeout.join().unwrap();
+    assert_eq!(budget.status, Status::Failed, "{budget}");
+    assert_eq!(timeout.status, Status::Passed, "{timeout}");
+}
+
+#[cfg(all(ephyra_instrumented, feature = "coverage"))]
+#[test]
+fn coverage_runs_do_not_count_the_same_time_twice() {
+    let lease = crate::coverage::lock();
+    let runs = [0, 1, Source::new(1, 0).int(2..=8)].map(|tests| {
+        std::thread::spawn(move || check(&cfg().tests(tests), gens::bool(), |_| true))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let released = Instant::now();
+    drop(lease);
+
+    // The runs hold the lock in turn. Their combined time must fit after its release.
+    let mut total = std::time::Duration::ZERO;
+    for run in runs {
+        let report = run.join().unwrap();
+        assert!(report.coverage.is_some());
+        assert!(report.duration >= report.prop_time, "{report}");
+        total += report.duration;
+    }
+    let elapsed = released.elapsed();
+    assert!(total <= elapsed, "reported {total:?} in {elapsed:?} after releasing the lock");
 }
 
 #[test]
