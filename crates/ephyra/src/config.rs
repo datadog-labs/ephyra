@@ -119,10 +119,12 @@ pub struct Config {
     /// the size is `floor(log2(i + 1))`, capped here. This spends twice as
     /// many generation attempts at each successive size. Default 100.
     pub max_size: usize,
+    /// The random and targeted phases share this limit. The search
+    /// [`loops`](crate::loops) use fuel instead.
+    ///
     /// Give up once more than `max_discard_ratio * tests` inputs have been
-    /// discarded. The search [`loops`](crate::loops) use fuel instead of
-    /// this limit. A run that would otherwise pass with only discarded
-    /// inputs gives up. Default 10.
+    /// discarded. A run that would otherwise pass with only discarded
+    /// inputs also gives up. Default 10.
     pub max_discard_ratio: f64,
     /// Run timeout in milliseconds, measured from the end of coverage setup.
     /// The random and targeted phases check it between inputs. The search
@@ -566,7 +568,8 @@ impl Config {
     /// Set [`signature`](Self::signature): name each failure with `f`
     /// when the property did not call [`signature`](crate::signature).
     /// Failures with the same name count as one; only matters with
-    /// [`failures`](Self::failures) above 1.
+    /// [`failures`](Self::failures) above 1. A failure on which `f` panics
+    /// is named by default, with a warning in the report.
     ///
     /// ```
     /// use ephyra::{check, gens, Config, TestResult};

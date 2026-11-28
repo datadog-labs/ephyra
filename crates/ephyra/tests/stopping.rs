@@ -11,6 +11,7 @@ use ephyra::{
     GenExt,
     Report,
     Run,
+    Source,
     Status,
     TestResult,
     check,
@@ -124,15 +125,18 @@ fn slow_loops(config: &Config, fuel: u64) -> [Report; 3] {
 
 #[test]
 fn shipped_loops_stop_at_the_time_limits() {
-    for limit in [Duration::ZERO, Duration::from_millis(5)] {
-        for report in slow_loops(&cfg().budget(limit), 2) {
+    let mut cases = Source::new(67, 0);
+    for (ms, fuel) in [(0, 0), (0, 1), (0, 2), (cases.int(1..=5), cases.int(2..=8))] {
+        let limit = Duration::from_millis(ms);
+        for report in slow_loops(&cfg().budget(limit), fuel) {
             assert_eq!(report.status, Status::Passed, "{report}");
-            assert!(report.stopped_by_budget, "{report}");
-            assert_eq!(report.tests, 1, "{report}");
+            assert_eq!(report.stopped_by_budget, fuel > 1, "{report}");
+            assert_eq!(report.tests, fuel.min(1), "{report}");
+            assert_eq!(report.to_string().contains("(stopped by the time budget)"), fuel > 1);
         }
-        for report in slow_loops(&cfg().timeout(limit), 2) {
-            assert_eq!(report.status, Status::TimedOut, "{report}");
-            assert!(report.iterations < 2, "{report}");
+        for report in slow_loops(&cfg().timeout(limit), fuel) {
+            assert_eq!(report.status, if fuel == 0 { Status::Passed } else { Status::TimedOut });
+            assert!(report.iterations <= fuel.min(1), "{report}");
         }
     }
 }
@@ -198,4 +202,21 @@ fn replayed_regressions_do_not_use_up_the_tests() {
     assert_eq!(second.regressions.replayed, 4, "{second}");
     assert_eq!(second.iterations, 3, "the search still has its tests: {second}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #102: the targeted phase gave up only past its own budget, so a property that called
+/// `target` passed with 129 discards under a limit of 10.
+#[test]
+fn the_targeted_phase_keeps_the_runs_discard_limit() {
+    let config = Config::default().seed(2).tests(10).max_discard_ratio(1.0).no_regressions();
+    let report = check(&config, ephyra::gens::int(0u32..=1000), |x: u32| {
+        ephyra::target(f64::from(x));
+        if x % 2 == 1 { TestResult::discard("odd") } else { TestResult::Pass }
+    });
+    assert!(
+        report.status != Status::Passed || report.discarded <= 10,
+        "{:?} with {} discards",
+        report.status,
+        report.discarded
+    );
 }
