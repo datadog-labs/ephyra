@@ -161,8 +161,9 @@ fn run_group(
     failed: &mut Vec<String>,
 ) -> io::Result<()> {
     let first = entries[0];
-    let (cargo_args, notes) =
-        serve::cargo_args_for(Some(&first.package), &options.run.cargo_args, members);
+    // Cargo only builds the binary. Each check runs with its own harness options.
+    let (given, _) = serve::split_args(&options.run.cargo_args);
+    let (cargo_args, notes) = serve::cargo_args_for(Some(&first.package), given, members);
     for note in notes {
         println!("{note}");
     }
@@ -170,8 +171,8 @@ fn run_group(
     std::fs::create_dir_all(&options.run.dir)?;
     let mut build = vec!["test".to_string(), "-p".to_string(), first.package.clone()];
     build.extend(target_selector(&first.target));
-    build.extend(["--no-run", "--message-format=json"].map(String::from));
     build.extend(cargo_args);
+    build.extend(["--no-run", "--message-format=json"].map(String::from));
     println!("\n== building: {}", serve::command_line(&options.run.cargo, &build));
     let output = Command::new(&options.run.cargo)
         .args(&build)
@@ -180,7 +181,8 @@ fn run_group(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()?;
-    let executable = serve::parse_artifacts(&String::from_utf8_lossy(&output.stdout))
+    let (artifacts, dylib_dirs) = serve::parse_artifacts(&String::from_utf8_lossy(&output.stdout));
+    let executable = artifacts
         .into_iter()
         .find(|artifact| {
             artifact.test && artifact.package == first.package && artifact.name == first.target.name
@@ -193,7 +195,7 @@ fn run_group(
         }
         return Ok(());
     };
-    let listed = serve::list_tests(&executable)?;
+    let listed = serve::list_tests(&executable, &dylib_dirs)?;
     for entry in entries {
         let Some(test) = find_test(&listed, entry) else {
             failed.push(format!(
@@ -204,7 +206,7 @@ fn run_group(
             continue;
         };
         println!("\n== checking {entry}: {}", entry.kind.describe());
-        let mut command = serve::test_binary(&executable);
+        let mut command = serve::test_binary(&executable, &dylib_dirs);
         command
             .args([test.as_str(), "--exact", "--ignored", "--nocapture"])
             .envs(env.iter().cloned())
