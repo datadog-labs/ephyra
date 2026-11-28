@@ -91,8 +91,6 @@ pub struct ShrinkStats {
     pub steps: u64,
     /// Candidates accepted.
     pub accepted: u64,
-    /// Candidates skipped because they rendered longer than the current best.
-    pub rejected_not_smaller: u64,
     /// Candidates skipped because they had been seen before.
     pub rejected_seen: u64,
     /// Whether the step or time budget stopped shrinking early.
@@ -394,8 +392,8 @@ pub struct Report {
     pub stopped_by_budget: bool,
     /// The `max_size` the run used.
     pub max_size: usize,
-    /// Wall-clock time of the whole run, not counting the setup of coverage
-    /// collection (which waits for other runs to end).
+    /// Wall-clock time of the run, excluding coverage setup and the wait for
+    /// the coverage lock.
     pub duration: Duration,
     /// Time spent generating inputs.
     pub gen_time: Duration,
