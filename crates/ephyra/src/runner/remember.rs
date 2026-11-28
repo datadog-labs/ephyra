@@ -223,12 +223,16 @@ where
         cfg!(feature = "json") && self.config.regressions.save
     }
 
-    /// `value` becomes a seed for mutation. When it is the last input tested,
-    /// note how it was made, so that a failing mutant of it can be remembered.
-    pub(crate) fn note_seed(&mut self, value: &G::Value) {
-        if self.saves()
-            && let Some((hash, made)) = &self.tested
-            && debug_hash(value) == *hash
+    /// A caller can keep any value, including a fixture.
+    pub(super) fn note_seed(&mut self, value: &G::Value) {
+        if self.tested.as_ref().is_some_and(|(hash, _)| debug_hash(value) == *hash) {
+            self.note_tested_seed();
+        }
+    }
+
+    /// Record the last tested input when a loop keeps it as a mutation seed.
+    pub(crate) fn note_tested_seed(&mut self) {
+        if let Some((hash, made)) = &self.tested
             && let Some(made) = self.known(made)
         {
             // The first way to make a value stays, so that no seed descends

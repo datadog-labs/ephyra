@@ -539,7 +539,7 @@ where
         .filter(|feedback| useful(pool, feedback));
     match invest {
         Some(feedback) => {
-            run.note_seed(&input.value);
+            run.note_tested_seed();
             pool.invest(input.value, feedback);
         },
         None if mutated => pool.revise(),
