@@ -1,12 +1,17 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/) Copyright 2026-Present Datadog, Inc.
 
-//! What `#[ephyra::test(search = ...)]` makes of the value its search
-//! returns.
+//! A custom search error fails the test while preserving an earlier failure.
 #![cfg(feature = "derive")]
+
+use std::cell::{
+    Cell,
+    RefCell,
+};
 
 use ephyra::{
     Config,
+    TestResult,
     loops::{
         Fifo,
         fuzz,
@@ -61,24 +66,42 @@ fn an_error_need_not_be_debug(_x: u8) {}
 #[should_panic(expected = "ephyra: ABORTED, the generator panicked: broken generator")]
 fn a_generator_panic_remains_the_cause_of_the_abort(_x: u8) {}
 
+thread_local! {
+    static INPUT: RefCell<TestResult> = const { RefCell::new(TestResult::Pass) };
+    static SEARCH: Cell<Result<(), &'static str>> = const { Cell::new(Ok(())) };
+}
+
 #[ephyra::test(config = quiet(), search = |run| {
-    fuzz(run, &mut Fifo::new(), 5);
-    Err::<(), _>("stopped")
+    let input = run.draw().unwrap();
+    run.test(&input);
+    SEARCH.get()
 })]
-#[should_panic(expected = "ephyra: FAILED")]
-fn fails_in_both_ways(_x: u8) -> bool {
-    false
+#[ignore = "called with each pair of outcomes by the verdict test"]
+fn one_input(_x: u8) -> TestResult {
+    INPUT.with_borrow(Clone::clone)
 }
 
 #[test]
-fn the_failure_of_the_property_comes_first() {
-    let panic = std::panic::catch_unwind(fails_in_both_ways).unwrap_err();
-    let report = panic.downcast::<String>().unwrap();
-    assert!(report.starts_with("ephyra: FAILED, property returned false"), "{report}");
-    assert!(
-        report.contains("warning [search_error]: the search returned an error: \"stopped\""),
-        "{report}"
-    );
+fn the_verdict_accounts_for_both_the_input_and_the_search() {
+    for (input, failure) in [
+        (TestResult::Pass, None),
+        (TestResult::fail("broken"), Some("ephyra: FAILED, property failed: broken")),
+        (TestResult::discard("skip"), Some("ephyra: GAVE UP")),
+    ] {
+        INPUT.set(input);
+        for search in [Ok(()), Err("stopped")] {
+            SEARCH.set(search);
+            let result = std::panic::catch_unwind(one_input);
+            let expected = failure.or(search.is_err().then_some("ephyra: ABORTED, search error"));
+            if let Some(expected) = expected {
+                let report = result.expect_err(expected).downcast::<String>().unwrap();
+                assert!(report.starts_with(expected), "{report}");
+                assert_eq!(report.contains("warning [search_error]"), search.is_err(), "{report}");
+            } else {
+                result.unwrap();
+            }
+        }
+    }
 }
 
 #[ephyra::test(config = quiet(), search = |run| -> Result<(), NoDebug> {
