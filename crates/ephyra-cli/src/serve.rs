@@ -495,13 +495,13 @@ fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
             }
         },
         ("POST", path @ ("/api/run" | "/api/discover")) => {
+            let (given, forwarded) = split_args(&state.options.cargo_args);
             let started = if path == "/api/run" {
                 run_request(state, &request.body).and_then(|(name, spec)| {
                     let package = spec.as_ref().and_then(|s| s.package.as_deref());
-                    let given = &state.options.cargo_args;
                     let members = workspace_members(&state.options.cargo);
                     let (extra, notes) = cargo_args_for(package, given, &members);
-                    let args = run_args(spec.as_ref(), &extra)?;
+                    let args = run_args(spec.as_ref(), &extra, forwarded)?;
                     if let Some(package) = package {
                         check_package(package, given, &members)?;
                     }
@@ -509,7 +509,7 @@ fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
                 })
             } else {
                 let members = workspace_members(&state.options.cargo);
-                let (extra, notes) = cargo_args_for(None, &state.options.cargo_args, &members);
+                let (extra, notes) = cargo_args_for(None, given, &members);
                 let mut args = vec!["test".to_string()];
                 args.extend(extra);
                 args.extend(["--no-run", "--message-format=json"].map(String::from));
@@ -595,10 +595,22 @@ fn run_request(state: &State, body: &[u8]) -> Result<(String, Option<RunSpec>), 
     Ok(("all tests".to_string(), None))
 }
 
+/// Split at the end of options for Cargo or the test harness.
+fn split_args(args: &[String]) -> (&[String], &[String]) {
+    match args.iter().position(|arg| arg == "--") {
+        Some(i) => (&args[..i], &args[i + 1..]),
+        None => (args, &[]),
+    }
+}
+
 /// The cargo arguments for a spec (`None` runs every test). Its values come
 /// from a request or a report file: they are passed where neither cargo nor
 /// the test harness reads flags, and one that looks like a flag is refused.
-fn run_args(spec: Option<&RunSpec>, extra: &[String]) -> Result<Vec<String>, String> {
+fn run_args(
+    spec: Option<&RunSpec>,
+    extra: &[String],
+    forwarded: &[String],
+) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = match spec {
         None => ["test", "--tests"].map(String::from).into(),
         Some(spec) => {
@@ -625,7 +637,18 @@ fn run_args(spec: Option<&RunSpec>, extra: &[String]) -> Result<Vec<String>, Str
     };
     args.extend_from_slice(extra);
     if let Some(test) = spec.filter(|s| s.kind != "example").and_then(|s| s.test.as_deref()) {
-        args.extend(["--", "--exact", "--", test].map(String::from));
+        let (options, filters) = split_args(forwarded);
+        args.push("--".into());
+        args.extend_from_slice(options);
+        if !options.iter().any(|arg| arg == "--exact") {
+            args.push("--exact".into());
+        }
+        args.push("--".into());
+        args.extend_from_slice(filters);
+        args.push(test.to_string());
+    } else if !forwarded.is_empty() {
+        args.push("--".into());
+        args.extend_from_slice(forwarded);
     }
     Ok(args)
 }
@@ -1248,7 +1271,7 @@ mod tests {
             test: Some("planted::bst".into()),
         };
         assert_eq!(
-            run_args(Some(&spec), &extra).unwrap(),
+            run_args(Some(&spec), &extra, &[]).unwrap(),
             [
                 "test",
                 "--package=ephyra",
@@ -1268,11 +1291,14 @@ mod tests {
             test: None,
         };
         assert_eq!(
-            run_args(Some(&example), &[]).unwrap(),
+            run_args(Some(&example), &[], &[]).unwrap(),
             ["run", "--package=ephyra", "--example=bst"]
         );
-        assert_eq!(run_args(None, &extra).unwrap(), ["test", "--tests", "--features", "coverage"]);
-        assert!(run_args(Some(&RunSpec { package: None, ..spec }), &[]).is_err());
+        assert_eq!(
+            run_args(None, &extra, &[]).unwrap(),
+            ["test", "--tests", "--features", "coverage"]
+        );
+        assert!(run_args(Some(&RunSpec { package: None, ..spec }), &[], &[]).is_err());
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(shell_quote("plain"), "plain");
     }
@@ -1294,22 +1320,30 @@ mod tests {
                 ("test", RunSpec { test: value(), ..spec.clone() }),
             ] {
                 for kind in ["test", "example"] {
-                    let error = run_args(Some(&RunSpec { kind: kind.into(), ..spec.clone() }), &[])
-                        .unwrap_err();
+                    let error =
+                        run_args(Some(&RunSpec { kind: kind.into(), ..spec.clone() }), &[], &[])
+                            .unwrap_err();
                     assert!(error.ends_with(&format!("is not the name of a {what}")), "{error}");
                 }
             }
         }
 
-        // The test harness takes the name as it is passed.
-        let args = run_args(Some(&RunSpec { kind: "test".into(), ..spec }), &[]).unwrap();
-        let harness_args = args.iter().skip_while(|a| *a != "--").skip(1);
-        let listed = Command::new(std::env::current_exe().unwrap())
-            .args(["--list", "--format", "terse"])
-            .args(harness_args)
-            .output()
-            .unwrap();
-        assert_eq!(parse_test_list(&String::from_utf8_lossy(&listed.stdout)), [this]);
+        // A partial name must match nothing, even with harness options.
+        let list = |test: &str, forwarded: &[String]| {
+            let spec = RunSpec { kind: "test".into(), test: Some(test.into()), ..spec.clone() };
+            let args = run_args(Some(&spec), &[], forwarded).unwrap();
+            let (_, harness_args) = split_args(&args);
+            let listed = Command::new(std::env::current_exe().unwrap())
+                .args(["--list", "--format", "terse"])
+                .args(harness_args)
+                .output()
+                .unwrap();
+            assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+            parse_test_list(&String::from_utf8_lossy(&listed.stdout))
+        };
+        assert_eq!(list(this, &[]), [this]);
+        assert_eq!(list(this, &["--exact".into(), "--".into()]), [this]);
+        assert!(list("serve::tests::run", &["--nocapture".into()]).is_empty());
     }
 
     #[test]
@@ -1448,7 +1482,7 @@ mod tests {
             dir: dir.clone(),
             port: 0,
             cargo: fake.clone(),
-            cargo_args: vec!["--features".into(), "coverage".into()],
+            cargo_args: ["--features", "coverage", "--", "--nocapture"].map(String::from).into(),
             ..Options::default()
         };
         let server = start(options).unwrap();
@@ -1475,7 +1509,7 @@ mod tests {
             log["lines"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(
             lines.contains(
-                &"args: test --package=ephyra --tests --features coverage -- --exact -- planted::bst"
+                &"args: test --package=ephyra --tests --features coverage -- --nocapture --exact -- planted::bst"
             ),
             "{lines:?}"
         );
@@ -1498,7 +1532,10 @@ mod tests {
         );
         assert_eq!(status, 202);
         let command = wait_idle(addr)["command"].to_string();
-        assert!(command.contains(" run --package=p --example=ex --features coverage"), "{command}");
+        assert!(
+            command.contains(" run --package=p --example=ex --features coverage -- --nocapture"),
+            "{command}"
+        );
         server.stop();
         thread::sleep(Duration::from_millis(500));
         let _ = fs::remove_dir_all(&dir);
