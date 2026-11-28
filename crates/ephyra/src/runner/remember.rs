@@ -35,23 +35,20 @@ where
     R: Testable,
     P: FnMut(G::Value) -> R,
 {
-    /// Test the remembered inputs first: the replay point
-    /// ([`Config::replay`](crate::Config::replay), `EPHYRA_REPLAY`) and the
-    /// property's stored regressions. Neither counts as a test. Returns
-    /// whether one failed, in which case the loop should stop and
-    /// [`finish`](Self::finish) reports it.
+    /// Test the replay point ([`Config::replay`](crate::Config::replay) or
+    /// `EPHYRA_REPLAY`), then the property's stored regressions. Neither
+    /// counts toward the test limit. If this returns `true`, stop the
+    /// search and call [`finish`](Self::finish) to report the failure.
     ///
-    /// The first [`wants_more`](Self::wants_more) and the first iteration of
-    /// a shipped search [loop](crate::loops) call this, unless the run has
-    /// ended before. A loop calls it itself only when it uses neither, or to
-    /// do something between the replay and the search. A run tests its
-    /// remembered inputs once: a later call returns the same answer.
+    /// Unless the run has already stopped, the first [`wants_more`](Self::wants_more)
+    /// or the first iteration of a [search loop](crate::loops) calls this
+    /// automatically. Later calls return the same result without repeating
+    /// the replay. If your loop uses neither, call this before testing inputs.
     ///
-    /// With [`Config::failures`](crate::Config::failures) above 1, every
-    /// stored regression is replayed and each failing one is kept like a
-    /// failure [`test`](Self::test) found; `true` then means the replay
-    /// point failed or that many distinct failures are already known, and
-    /// on `false` the search goes on for the rest.
+    /// A failing replay point always stops the search. Failing stored
+    /// regressions count toward [`Config::failures`](crate::Config::failures).
+    /// If fewer distinct failures are known than requested, the search can
+    /// continue.
     pub fn remembered(&mut self) -> bool {
         if let Some(failed) = self.remembered {
             return failed;
@@ -66,9 +63,9 @@ where
         if self.remembered.is_some() {
             return;
         }
-        const WHY: &str = "the run ended before a call to `wants_more` or `remembered`";
+        const HINT: &str = "Call `remembered` at the start of the loop.";
         if let Some(point) = self.config.replay {
-            self.report.warn("replay", format!("replay point {point} was not tested: {WHY}"));
+            self.report.warn("replay", format!("Replay point {point} was not tested. {HINT}"));
         }
         #[cfg(feature = "json")]
         if self.config.regressions.replay {
@@ -79,7 +76,7 @@ where
                 self.report.warn(
                     "regressions",
                     format!(
-                        "{stored} input(s) stored in {} were not tested: {WHY}",
+                        "The run skipped {stored} stored input(s) in {}. {HINT}",
                         file.display()
                     ),
                 );
@@ -91,7 +88,9 @@ where
     #[cfg(feature = "json")]
     fn stored(&self) -> Vec<crate::regressions::Entry> {
         let mut entries = crate::regressions::load(&self.config.regressions.dir, &self.report.name);
-        entries.truncate(entries.len().saturating_sub(self.appended));
+        entries.retain(|entry| {
+            !self.appended.contains(&ReplayPoint { seed: entry.seed, iteration: entry.iteration })
+        });
         entries
     }
 
@@ -178,7 +177,9 @@ where
             Ok((path, appended)) => {
                 self.report.regressions.file = Some(path);
                 self.report.regressions.saved |= appended;
-                self.appended += usize::from(appended);
+                if appended && self.remembered.is_none() {
+                    self.appended.insert(point);
+                }
             },
             Err(e) => {
                 self.report.warn(

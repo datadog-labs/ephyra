@@ -153,7 +153,8 @@ fn property_name(config: &Config) -> String {
 }
 
 /// One property-based test as a sequence of steps, for testing loops
-/// written by hand. [`check`] is this loop, followed by the targeted phase:
+/// written by hand. [`check`] uses this loop for random testing and may
+/// add a targeted phase before [`finish`](Self::finish).
 ///
 /// ```
 /// use ephyra::{Config, Run, gens};
@@ -258,9 +259,9 @@ pub struct Run<G: Gen, P> {
     shrinking: Option<Shrinking<G::Value>>,
     /// What [`remembered`](Self::remembered) returned, once it ran.
     remembered: Option<bool>,
-    /// How many failures this run appended to the regressions file.
+    /// Replay points this run saved before it tested the stored regressions.
     #[cfg(feature = "json")]
-    appended: usize,
+    appended: HashSet<crate::config::ReplayPoint>,
     /// Held while coverage is collected, so runs do not interleave.
     #[cfg(feature = "coverage")]
     lease: Option<crate::coverage::Lease>,
@@ -326,7 +327,7 @@ where
             shrinking: None,
             remembered: None,
             #[cfg(feature = "json")]
-            appended: 0,
+            appended: HashSet::new(),
             #[cfg(feature = "coverage")]
             lease: None,
         };

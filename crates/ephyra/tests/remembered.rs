@@ -146,41 +146,21 @@ fn a_loop_that_never_tests_the_replay_point_warns() {
 
 #[cfg(feature = "json")]
 mod stored {
-    use std::{
-        cell::Cell,
-        path::PathBuf,
-    };
+    use std::cell::Cell;
 
     use super::*;
 
-    /// A regressions directory, removed when dropped.
-    struct Dir(PathBuf);
-
-    impl Dir {
-        fn new(tag: &str) -> Self {
-            let name = format!("ephyra-remembered-{tag}-{}", std::process::id());
-            let dir = std::env::temp_dir().join(name);
-            let _ = std::fs::remove_dir_all(&dir);
-            Dir(dir)
-        }
-
-        fn config(&self) -> Config {
-            Config::default().seed(2).tests(50).name("stored").regressions_dir(&self.0)
-        }
-    }
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn stored_config(dir: &tempfile::TempDir) -> Config {
+        Config::default().seed(2).tests(50).name("stored").regressions_dir(dir.path())
     }
 
     #[test]
     fn every_loop_replays_the_stored_regressions_once() {
-        let dir = Dir::new("loops");
+        let dir = tempfile::tempdir().unwrap();
+        let config = stored_config(&dir);
         let (point, property) = rare();
-        assert!(check(&dir.config().replay(point), ints(), property).regressions.saved);
-        for report in loops_over(&dir.config(), property) {
+        assert!(check(&config.clone().replay(point), ints(), property).regressions.saved);
+        for report in loops_over(&config, property) {
             assert_eq!(report.failure.as_ref().and_then(|f| f.replay), Some(point), "{report}");
             assert_eq!((report.regressions.replayed, report.iterations), (1, 0), "{report}");
         }
@@ -188,7 +168,7 @@ mod stored {
         // Several loops on one run, with and without the explicit step.
         for explicit in [false, true] {
             let replays = Cell::new(0);
-            let mut run = Run::new(&dir.config(), ints(), |x| {
+            let mut run = Run::new(&config, ints(), |x| {
                 replays.set(replays.get() + u64::from(!property(x)));
                 true
             });
@@ -211,15 +191,16 @@ mod stored {
 
     #[test]
     fn with_several_failures_the_search_goes_on_after_the_stored_ones() {
-        let dir = Dir::new("failures");
+        let dir = tempfile::tempdir().unwrap();
+        let config = stored_config(&dir);
         let (point, property) = rare();
-        check(&dir.config().replay(point), ints(), property);
+        check(&config.clone().replay(point), ints(), property);
         let both = |x: u32| {
             assert!(property(x), "the stored one");
             assert!(x.is_multiple_of(2), "odd");
             true
         };
-        for report in loops_over(&dir.config().failures(3), both) {
+        for report in loops_over(&config.failures(3), both) {
             assert_eq!(report.failures.len(), 2, "{report}");
             assert_eq!(report.failures[0].failure.replay, Some(point), "{report}");
             assert_eq!(report.iterations, 50, "{report}");
@@ -228,7 +209,8 @@ mod stored {
 
     #[test]
     fn a_loop_that_never_replays_them_warns() {
-        let dir = Dir::new("warning");
+        let dir = tempfile::tempdir().unwrap();
+        let config = stored_config(&dir);
         let (point, property) = rare();
         let warnings = |config: &Config| {
             let mut run = Run::new(config, ints(), |_| false);
@@ -240,10 +222,10 @@ mod stored {
             report.health.iter().filter(|w| w.kind == "regressions").count()
         };
         // The failure of the run itself is saved, not left untested.
-        assert_eq!(warnings(&dir.config().name("other")), 0);
-        check(&dir.config().replay(point), ints(), property);
-        assert_eq!(warnings(&dir.config()), 1);
-        assert_eq!(warnings(&dir.config().no_regressions()), 0);
+        assert_eq!(warnings(&config.clone().name("other")), 0);
+        check(&config.clone().replay(point), ints(), property);
+        assert_eq!(warnings(&config), 1);
+        assert_eq!(warnings(&config.no_regressions()), 0);
     }
 
     #[test]
@@ -251,8 +233,8 @@ mod stored {
         // Each value is a failure of its own, saved before the run ends.
         let property = |x: u32| ephyra::TestResult::fail(["none", "one", "two"][x as usize % 3]);
         for asks in [false, true] {
-            let dir = Dir::new(if asks { "own-asks" } else { "own" });
-            let mut run = Run::new(&dir.config().failures(10), ints(), property);
+            let dir = tempfile::tempdir().unwrap();
+            let mut run = Run::new(&stored_config(&dir).failures(10), ints(), property);
             for _ in 0..20 {
                 let Some(input) = run.draw() else { continue };
                 run.test(&input);
@@ -267,5 +249,25 @@ mod stored {
             assert_eq!(report.regressions.replayed, 0, "{report}");
             assert!(!report.health.iter().any(|w| w.kind == "regressions"), "{report}");
         }
+    }
+
+    #[test]
+    fn replay_includes_points_another_run_saved_between_our_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = stored_config(&dir).failures(3).signature(|f| f.value.clone());
+        config.coverage.enabled = false; // Both runs must be able to start before either finishes.
+        let size = |s: &mut Source| s.size();
+        let mut run = Run::new(&config, size, |_| false);
+        for _ in 0..2 {
+            let input = run.draw().unwrap();
+            run.test(&input);
+        }
+        // The first failure is saved. The second is pending until wants_more.
+        let point = ReplayPoint { seed: 1, iteration: 3 };
+        assert!(check(&config.replay(point), size, |_| false).regressions.saved);
+        assert!(!run.wants_more());
+        let report = run.finish();
+        assert_eq!(report.regressions.replayed, 1, "{report}");
+        assert_eq!(report.failures[2].failure.replay, Some(point), "{report}");
     }
 }

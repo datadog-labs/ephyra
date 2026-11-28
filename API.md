@@ -217,7 +217,8 @@ Health warnings worth acting on (`report.health[i].kind`):
 | Kind | Meaning |
 |---|---|
 | `flaky` | The failure didn't reproduce on a rerun, so it wasn't shrunk: look for state, time or threads |
-| `replay`, `regressions` | The replay point or stored inputs weren't tested, or an input couldn't be replayed or saved; the message says why |
+| `replay` | The run ended before it tested the replay point. |
+| `regressions` | The run skipped stored inputs or could not regenerate or save an input. |
 | `shrink_budget` | Shrinking stopped early; raise `config.shrink.max_steps` |
 | `cover` | A `cover(cond, label)` share was below 5% |
 | `coverage_plateau` | Coverage stopped growing: the generator is too narrow |
@@ -226,7 +227,7 @@ Health warnings worth acting on (`report.health[i].kind`):
 
 ## Your own loop: `Run`
 
-`check` is this loop, followed by the targeted phase:
+`check` uses this loop for random testing. If the run can continue and has seeds to mutate, `check` runs a targeted phase before `finish`.
 
 ```rust
 let mut run = Run::new(&config, generator, property);
@@ -239,13 +240,11 @@ while run.wants_more() {                    // tests, budget, discards, a failur
 let report = run.finish();                  // shrinks, localizes, saves, reports
 ```
 
-Other steps: `run.remembered()` (the replay alone, for a loop that uses
-neither `wants_more` nor a shipped search loop), `run.mutate(&parent)`,
-`run.pool_pick()`, `run.keep_always(value, score)`, `run.failure()`,
-`run.shrink()`, `run.reproduces(&candidate)`, `run.shrunk_to(minimal)`,
-`run.report()` and, with coverage, `run.suspects()`.
-[examples/custom_loop.rs](crates/ephyra/examples/custom_loop.rs) is a
-complete one.
+A failing replay point always stops the search. Distinct failures from stored regressions count toward `Config::failures`. Check the report from `run.finish()` even if the loop body never ran.
+
+If your loop uses neither `wants_more` nor a built-in search loop, call `run.remembered()` before searching. If it returns `true`, stop and call `run.finish()`.
+
+Other steps include `run.mutate(&parent)`, `run.pool_pick()`, `run.keep_always(value, score)`, `run.failure()`, `run.shrink()`, `run.reproduces(&candidate)`, `run.shrunk_to(minimal)`, `run.report()` and, with coverage, `run.suspects()`. See the [complete example](crates/ephyra/examples/custom_loop.rs).
 
 A loop that alternates fresh draws with mutants of inputs that reached new
 code, through the run's own pool:
@@ -263,14 +262,9 @@ while run.wants_more() {
 }
 ```
 
-Shipped loops (`ephyra::loops`, [examples/shipped_loops.rs](crates/ephyra/examples/shipped_loops.rs))
-take `(&mut run, &mut pool, fuel)`: `fuzz` (inputs reaching new coverage
-become seeds; plain random testing without coverage), `target` (seeds
-ranked by `target(score)`), `perf_fuzz` (toward slow inputs), and with the
-`coverage` feature `localize(&mut run, fuel, patience)`. `fuel` counts draws
-and mutations; the search loops ignore `Config::tests` and the discard limit,
-but stop early at the time budget and the timeout, and replay first as
-`wants_more` does. Call `run.finish()` afterwards.
+The [built-in search loops](crates/ephyra/examples/shipped_loops.rs) in `ephyra::loops` take `(&mut run, &mut pool, fuel)`. `fuzz` keeps inputs that reach new coverage and uses random testing without coverage. `target` ranks seeds by `target(score)`. `perf_fuzz` searches for slow inputs.
+
+The first iteration replays remembered inputs. `fuel` counts only draws and mutations. These loops ignore `Config::tests` and the discard limit but honor the time budget and timeout. With the `coverage` feature, you can use `localize(&mut run, fuel, patience)` to analyze a failure. Call `run.finish()` to get the report.
 
 Pools: `Fifo::new()`, `Fifo::with_energy(n)`, `Heap::new()`, `Filo`,
 `Singleton::new(policy)`, `DoubleQueue::new()`. Each seed gets 100 mutations
