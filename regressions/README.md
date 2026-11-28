@@ -53,8 +53,9 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
+| [`settings-before-config-ignored`](settings-before-config-ignored) | #55 | config-precedence | Doğaç Eldenk | Bruno Volpato (#81) |
 
-Four properties catch them all:
+Each property covers a class of bugs.
 
 - [`every_builtin_generator_keeps_its_contract`](../crates/ephyra/tests/gen_contract.rs) catches
   the generator bugs (the first five rows, and `a-choice-runs-other-alternatives-hooks`).
@@ -63,7 +64,8 @@ Four properties catch them all:
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
   catches the verdict bugs (the next five).
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
-  report bugs (the last seven).
+  report bugs.
+- [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) checks that moving `config` among the settings leaves the generated test and strategy check unchanged.
 
 ## An entry
 
