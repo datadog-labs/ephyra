@@ -1,0 +1,48 @@
+diff --git a/crates/ephyra/src/arbitrary.rs b/crates/ephyra/src/arbitrary.rs
+--- a/crates/ephyra/src/arbitrary.rs
++++ b/crates/ephyra/src/arbitrary.rs
+@@ -73,25 +73,21 @@
+     ($($t:ident: $unit:ident, $bits:ident);*) => {$(
+         impl Arbitrary for $t {
+             fn arbitrary() -> BoxGen<Self> {
+-                // `pick_from` shrinks toward earlier entries, so list them in
+-                // the order the float shrinker reduces: by magnitude, the
+-                // positive value before the negative one, NaN last. Any other
+-                // order lets the two shrinkers undo each other (0.5 -> 1.0 -> 0.5).
+                 const SPECIALS: [$t; 14] = [
+                     0.0,
+                     -0.0,
+-                    $t::from_bits(1), // the smallest subnormal
+-                    $t::MIN_POSITIVE,
+-                    $t::EPSILON,
+-                    0.5,
+-                    -0.5,
+                     1.0,
+                     -1.0,
+-                    $t::MAX,
+-                    $t::MIN,
++                    0.5,
++                    -0.5,
++                    $t::NAN,
+                     $t::INFINITY,
+                     $t::NEG_INFINITY,
+-                    $t::NAN,
++                    $t::MAX,
++                    $t::MIN,
++                    $t::EPSILON,
++                    $t::MIN_POSITIVE,
++                    $t::from_bits(1), // the smallest subnormal
+                 ];
+                 const FRACTIONS: [$t; 4] = [0.0, 0.5, 0.25, 0.1];
+                 // Special values shrink to the plain ones at the start of the
+diff --git a/crates/ephyra/src/hooks.rs b/crates/ephyra/src/hooks.rs
+--- a/crates/ephyra/src/hooks.rs
++++ b/crates/ephyra/src/hooks.rs
+@@ -123,6 +123,7 @@
+             emit(value / 2f64.powi(step))?;
+             step /= 2;
+         }
++        emit(value / 2.0)?;
+     }
+     ControlFlow::Continue(())
+ }
