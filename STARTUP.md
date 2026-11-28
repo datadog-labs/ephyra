@@ -86,6 +86,8 @@ default tracks the test crate itself), and check the report's `coverage:`
 line names that crate; `.ephyra/coverage/<property>.html` shows files and
 lines.
 
+If an uncalled function is missing from an integration test report, the linker may have omitted its coverage mapping. See [Coverage](API.md#coverage-in-process-no-llvm-tools) for ways to retain more mappings.
+
 ## 5. When a property fails
 
 1. **Replay** it with the `EPHYRA_REPLAY` value the report prints, and put
