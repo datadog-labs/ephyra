@@ -222,12 +222,15 @@ impl Gen for F64Gen {
 
 /// An `f32` uniform in `[0, 1)`: [`f64()`] narrowed, with its hooks.
 pub fn f32() -> impl Gen<Value = f32> {
-    f64().iso(|x| x as f32, |x: &f32| f64::from(*x))
+    // `as f32` rounds draws above `1 - 2^-25` up to `1.0`; keep them below it.
+    const BELOW_ONE: f32 = 1.0 - f32::EPSILON / 2.0;
+    f64().iso(|x| (x as f32).min(BELOW_ONE), |x: &f32| f64::from(*x))
 }
 
 /// An `f64` with a uniformly random bit pattern (any value including NaN,
 /// infinities and subnormals). See [`Source::f64_bits`]. Shrinks toward
-/// `0.0`, then positive, integral, halved.
+/// `0.0`, then positive, integral, halved down to one. A fraction below one
+/// shrinks to a power of two.
 pub fn f64_bits() -> F64Bits {
     F64Bits
 }
@@ -269,7 +272,19 @@ impl Gen for F32Bits {
     }
 
     fn shrink(&self, value: &f32, visitor: &mut ShrinkVisitor<'_, f32>) -> ShrinkFlow {
-        shrink_f64(f64::from(*value), &mut |candidate| visitor(candidate as f32))
+        // The f64 shrinker's candidates, narrowed. A finite candidate beyond
+        // f32's range (f64::MAX, for an infinity) narrows to f32::MAX rather
+        // than back to infinity, and one that narrows to the input itself is
+        // dropped: a shrinker never offers its input (#47).
+        let bits = value.to_bits();
+        shrink_f64(f64::from(*value), &mut |candidate| {
+            let narrowed = if candidate.is_finite() && candidate.abs() > f64::from(f32::MAX) {
+                f32::MAX.copysign(candidate as f32)
+            } else {
+                candidate as f32
+            };
+            if narrowed.to_bits() == bits { ControlFlow::Continue(()) } else { visitor(narrowed) }
+        })
     }
 
     fn mutate(&self, value: &f32, g: &mut Source) -> f32 {
@@ -303,7 +318,11 @@ impl Gen for F64Range {
 
     fn generate(&self, g: &mut Source) -> f64 {
         let u = g.f64();
-        (self.lo + (self.hi - self.lo) * u).clamp(self.lo, self.hi)
+        let width = self.hi - self.lo;
+        // A range wider than `f64::MAX` has no finite width to scale.
+        let value =
+            if width.is_finite() { self.lo + width * u } else { self.lo * (1.0 - u) + self.hi * u };
+        value.clamp(self.lo, self.hi)
     }
 
     fn shrink(&self, value: &f64, visitor: &mut ShrinkVisitor<'_, f64>) -> ShrinkFlow {
@@ -322,12 +341,14 @@ impl Gen for F64Range {
     }
 
     fn mutate(&self, value: &f64, g: &mut Source) -> f64 {
-        let width = self.hi - self.lo;
         if g.bool() {
-            self.generate(g)
-        } else {
-            (value + (g.f64() - 0.5) * width * 0.1).clamp(self.lo, self.hi)
+            return self.generate(g);
         }
+        let u = g.f64() - 0.5;
+        let width = self.hi - self.lo;
+        let step =
+            if width.is_finite() { u * width * 0.1 } else { u * (self.hi * 0.1 - self.lo * 0.1) };
+        (value + step).clamp(self.lo, self.hi)
     }
 }
 
@@ -587,10 +608,15 @@ impl<GT: Gen, GE: Gen> Gen for ResultGen<GT, GE> {
 // Choice between generators
 // --------------------------------------------------------------------------
 
-/// Pick one of `alternatives` uniformly, then generate from it. Shrink
-/// candidates come from every alternative's shrinker (a value cannot tell
-/// which alternative produced it), so keep alternatives' supports
-/// compatible or add a `filter`.
+/// Pick one of `alternatives` uniformly, then generate from it.
+///
+/// A combinator, like [`map`](crate::GenExt::map): the value does not record
+/// which alternative produced it, so no alternative's hooks can be trusted
+/// with it. The choice has no shrinker, and mutation generates a fresh value
+/// from a fresh choice. For alternatives that should shrink and mutate, give
+/// the value its alternative: an enum with `#[derive(Arbitrary)]`, whose hooks
+/// match on the variant, or [`dependent`](crate::gens::dependent) over an
+/// index, `dependent(int(0..n), |i| alternatives[*i].clone())`.
 ///
 /// # Panics
 /// If `alternatives` is empty.
@@ -600,7 +626,8 @@ pub fn one_of<T>(alternatives: Vec<BoxGen<T>>) -> Frequency<T> {
 }
 
 /// Pick one of `alternatives` with probability proportional to its weight,
-/// then generate from it. See [`one_of`] for how it shrinks.
+/// then generate from it. A combinator: no shrinker, and mutation generates
+/// afresh; see [`one_of`].
 ///
 /// # Panics
 /// If all weights are zero.
@@ -622,17 +649,10 @@ impl<T> Gen for Frequency<T> {
         chosen.generate(g)
     }
 
-    fn shrink(&self, value: &T, visitor: &mut ShrinkVisitor<'_, T>) -> ShrinkFlow {
-        for (_, alternative) in self.alternatives.iter().filter(|(weight, _)| *weight > 0) {
-            alternative.shrink(value, visitor)?;
-        }
-        ControlFlow::Continue(())
-    }
-
-    fn mutate(&self, value: &T, g: &mut Source) -> T {
-        let alt = g.weighted(&self.alternatives).clone();
-        alt.mutate(value, g)
-    }
+    // No shrinker, and the default mutation (a fresh value): an alternative's
+    // hooks hold only for the values that alternative produces, and a value
+    // does not say which one did. Running them on another's value gave values
+    // no alternative can produce (EPH-012).
 }
 
 impl<T> Clone for Frequency<T> {
@@ -650,7 +670,9 @@ impl<T> fmt::Debug for Frequency<T> {
 /// A recursive generator with bounded depth. `branch` receives a generator
 /// for the next level down and builds the current level from it; at depth
 /// `max_depth` the generator is `leaf`. Shrinking and mutation delegate to
-/// the generator `branch` builds at the top level.
+/// the generator `branch` builds at the top level. When that is a choice
+/// ([`one_of`], [`frequency`]), as it usually is, the result has no shrinker,
+/// as a choice has none.
 ///
 /// ```
 /// use ephyra::{gens, BoxGen, GenExt, Gen, Source};
@@ -733,6 +755,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn f32_bits_shrinks_infinity_to_the_largest_finite_value() {
+        // #47: inf went through f64::MAX, which narrows back to inf.
+        for (inf, max) in [(f32::INFINITY, f32::MAX), (f32::NEG_INFINITY, f32::MIN)] {
+            let candidates = f32_bits().shrink_candidates(&inf);
+            assert!(!candidates.contains(&inf), "{inf} shrank to itself: {candidates:?}");
+            assert!(candidates.contains(&max), "{inf} does not reach {max}: {candidates:?}");
+        }
+    }
+
+    #[test]
+    fn f32_stays_below_one() {
+        let g = f32();
+        // Seed found in #40: the f64 draw rounds up to 1.0 as f32.
+        assert!(g.generate(&mut Source::new(6_166_858, 0)) < 1.0);
+        let mut src = Source::new(0, 0);
+        for _ in 0..1000 {
+            let m = g.mutate(&0.99999, &mut src);
+            assert!((0.0..1.0).contains(&m), "mutated to {m}");
+        }
+    }
+
+    #[test]
     fn vec_lengths_follow_size_and_len() {
         for size in [0usize, 1, 5, 20] {
             let mut g = Source::new(size as u64, size);
@@ -788,14 +832,38 @@ mod tests {
     }
 
     #[test]
+    fn f64_ranges_wider_than_f64_max_are_covered() {
+        let full = f64_range(f64::MIN..=f64::MAX);
+        let mut g = Source::new(7, 5);
+        let mut quarters = [0; 4];
+        for _ in 0..1000 {
+            let x = full.generate(&mut g);
+            quarters[((x / f64::MAX + 1.0) * 2.0).min(3.0) as usize] += 1;
+        }
+        assert!(quarters.iter().all(|&n| n > 150), "{quarters:?}");
+        // Half of the mutants are a step of at most 5% of the width.
+        let mut steps = [0; 2];
+        for _ in 0..1000 {
+            let x = full.mutate(&0.0, &mut g);
+            assert!(x.is_finite());
+            if x != 0.0 && x.abs() <= f64::MAX * 0.1 {
+                steps[usize::from(x > 0.0)] += 1;
+            }
+        }
+        assert!(steps.iter().all(|&n| n > 150), "{steps:?}");
+        assert!((0..100).all(|_| full.mutate(&f64::MAX, &mut g).is_finite()));
+    }
+
+    #[test]
     fn option_result_frequency_and_strings() {
         let opt = option(int(0..=9));
         assert_eq!(opt.shrink_candidates(&Some(2)), vec![None, Some(0), Some(1)]);
         let res = result(int(0..=9), bool());
         assert_eq!(res.shrink_candidates(&Ok(2)), vec![Ok(0), Ok(1)]);
         assert_eq!(res.shrink_candidates(&Err(true)), vec![Err(false)]);
+        // A choice is a combinator: it does not know which alternative made a value.
         let alts = frequency(vec![(0, constant(0).boxed()), (1, int(0..=9).boxed())]);
-        assert_eq!(alts.shrink_candidates(&4), vec![0, 2, 3]);
+        assert_eq!(alts.shrink_candidates(&4), Vec::<i32>::new());
         let s = string();
         let candidates = s.shrink_candidates(&"bb".to_string());
         assert_eq!(candidates[0], "");
@@ -838,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn recursive_respects_depth_and_shrinks() {
+    fn recursive_respects_depth() {
         #[derive(Debug, Clone, PartialEq)]
         enum T {
             Leaf(u8),
@@ -888,12 +956,10 @@ mod tests {
             assert!(depth(&t) <= 3);
         }
         assert_eq!(max_seen, 3);
-        let candidates =
-            tree.shrink_candidates(&T::Node(Box::new(T::Leaf(4)), Box::new(T::Leaf(0))));
-        assert!(
-            candidates.contains(&T::Node(Box::new(T::Leaf(0)), Box::new(T::Leaf(0)))),
-            "{candidates:?}"
-        );
+        // Its top level is a choice, a combinator: a tree does not say which
+        // alternative made it to the choice, so it has no shrinker.
+        let tree_value = T::Node(Box::new(T::Leaf(4)), Box::new(T::Leaf(0)));
+        assert_eq!(tree.shrink_candidates(&tree_value), vec![]);
     }
 
     #[test]
