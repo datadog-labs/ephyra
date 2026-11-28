@@ -185,14 +185,14 @@ where
             return None;
         }
         let property_type = std::any::type_name::<P>();
-        let filter = if settings.filter.is_empty() {
+        let filter = if settings.filter.trim().is_empty() {
             crate_of(property_type).to_string()
         } else {
             settings.filter.clone()
         };
-        let own_crate =
-            crate::coverage::tracker::normalize_filter(&filter) == crate_of(property_type);
-        let targets = self.resolve_targets(&filter);
+        let normalized = crate::coverage::tracker::normalize_filter(&filter);
+        let own_crate = normalized == crate_of(property_type);
+        let targets = self.resolve_targets(&normalized);
         let mut extra = targets.as_ref().map(|t| t.functions()).unwrap_or_default();
         // The property's own function is tracked whichever crate it lives
         // in, so the grid can point at it; it stays out of fault
@@ -258,9 +258,8 @@ where
                 Some(guard)
             },
             None => {
-                let filter = crate::coverage::tracker::normalize_filter(&filter);
                 if let Some(warning) =
-                    crate::coverage::tracker::filter_warning(&filter, 0, own_crate)
+                    crate::coverage::tracker::filter_warning(&normalized, 0, own_crate)
                 {
                     self.report.warn("coverage_filter", warning);
                 }
@@ -288,15 +287,14 @@ where
         if targets.is_empty() {
             return None;
         }
-        let filter = crate::coverage::tracker::normalize_filter(filter);
-        match crate::coverage::targets::Targets::resolve(targets, &filter) {
+        match crate::coverage::targets::Targets::resolve(targets, filter) {
             Some(resolved) => {
                 for target in resolved.unresolved() {
                     self.report.warn(
                         "coverage_target",
                         format!(
-                            "target {target} matches no instrumented code; check the path and lines, \
-                             and that the binary links that code"
+                            "target {target} matches no instrumented code. Check the path, lines \
+                             and coverage filter. The binary may lack this function's coverage mapping."
                         ),
                     );
                 }

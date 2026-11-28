@@ -41,24 +41,20 @@
 //!
 //! # Functions that nothing calls
 //!
-//! The report also counts the functions that the filter selects and nothing
-//! calls. The compiler generates no code for them, or the linker drops it, but
-//! the coverage mapping in the binary still lists them. Such a function is
-//! never reached, and the grid shows it. A target can point at it, also
-//! outside the filter but not in another crate. It has no counters, so
-//! [`Summary::counters_total`] and [`Functions`] leave it out. A `const fn`
-//! that only the compiler runs is such a function too, and so is the
-//! initializer that `thread_local!` generates and does not use.
+//! An uncalled function can have a coverage mapping in the test binary even
+//! when it has no counters. If the filter selects it, the report counts it
+//! as never reached and the grid shows its lines. A line target can also
+//! select it anywhere in the filter's crate. These functions do not affect
+//! [`Summary::counters_total`] or appear in [`Functions`]. A `const fn` used
+//! only at compile time and an unused `thread_local!` initializer can appear
+//! as never reached.
 //!
-//! When the tests are in a crate of their own (the `tests/` directory
-//! included), the binary has only those object files of the library that they
-//! use something from. The report misses functions whose mapping is in the
-//! other files: modules that the tests do not use, and possibly every
-//! generic, `#[inline]` and private function that nothing calls, because the
-//! compiler puts the mapping of those in one of the files. Properties inside
-//! the crate see all functions. Otherwise, `codegen-units = 1` in the profile
-//! compiles the library to one object file. `-C link-dead-code` brings some of
-//! the functions back, but it can list one that ran as never reached.
+//! For a separate test crate, including an integration test in `tests/`,
+//! the linker can omit library object files and their coverage mappings.
+//! This can hide generic, `#[inline]` and private functions even in modules
+//! the tests use. To retain more mappings, put properties in the crate
+//! under test or set `codegen-units = 1` in the active Cargo profile.
+//! With `-C link-dead-code`, a function that ran can appear as never reached.
 //!
 //! # Targets
 //!

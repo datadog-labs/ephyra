@@ -101,11 +101,8 @@ impl Tracker {
         selected.extend(extra.iter().copied().filter(|i| *i < functions.all().len()));
         selected.sort_unstable();
         selected.dedup();
-        for function in extra_absent {
-            if !absent.contains(function) {
-                absent.push(function.clone());
-            }
-        }
+        // Targets select distinct functions from the same crate.
+        absent.extend(extra_absent.iter().filter(|f| !wanted(f)).cloned());
         if selected.is_empty() && absent.is_empty() {
             return None;
         }
@@ -333,8 +330,10 @@ fn is_own(name: &str) -> bool {
 /// (`<my_crate::Type`, `<my_crate::Type>`) mean `my_crate::Type::method` and
 /// `my_crate::Type`.
 pub(crate) fn normalize_filter(filter: &str) -> String {
-    let filter = filter.trim().trim_start_matches('<').trim_end_matches('>');
-    filter.replace(">::", "::")
+    let filter = filter.trim();
+    // Keep the closing bracket of a function's generic arguments.
+    let filter = if filter.contains("::<") { filter } else { filter.trim_end_matches('>') };
+    normalize_name(filter).into_owned()
 }
 
 /// A demangled name as matched: leading `<`s trimmed and `>::` read as
@@ -345,7 +344,12 @@ pub(crate) fn normalize_filter(filter: &str) -> String {
 fn normalize_name(name: &str) -> Cow<'_, str> {
     let bare = name.trim_start_matches('<');
     let bare = bare.strip_prefix("_ as ").unwrap_or(bare);
-    if bare.contains(">::") { Cow::Owned(bare.replace(">::", "::")) } else { Cow::Borrowed(bare) }
+    let (path, args) = bare.split_at(bare.find("::<").unwrap_or(bare.len()));
+    if path.contains(">::") {
+        Cow::Owned(path.replace(">::", "::") + args)
+    } else {
+        Cow::Borrowed(bare)
+    }
 }
 
 /// Whether `name` is `prefix` or lies under it: the prefix must end at a
@@ -567,6 +571,10 @@ mod tests {
         unreached.extend([meters("u16"), meters("u32")]);
         unreached.extend(names.map(|name| format!("{path}::{name}")));
         assert_eq!(summary.unreached, unreached);
+        for name in &summary.unreached {
+            let filtered = Tracker::new(name, &[], &[]).expect(name);
+            assert!(filtered.summary().unreached.contains(name), "{name}");
+        }
     }
 
     #[test]

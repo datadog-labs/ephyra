@@ -42,8 +42,8 @@ pub struct TargetOutcome {
 
 struct State {
     outcome: TargetOutcome,
-    /// (function index, file index, line) triples inside the target whose
-    /// innermost region belongs to that function.
+    /// (function index, file index, line) triples to check for each input.
+    /// Only functions with counters can hit a target.
     lines: Vec<(usize, usize, u32)>,
 }
 
@@ -67,7 +67,7 @@ impl Targets {
         let all = Functions::get().all();
         let mut states = Vec::with_capacity(targets.len());
         let mut by_function: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        let mut absent: Vec<Function> = Vec::new();
+        let mut absent = BTreeMap::new();
         let absent_in_crate = Functions::get().absent_in(filter);
         for target in targets {
             let mut state = State {
@@ -88,11 +88,11 @@ impl Targets {
                 .filter(|(_, f)| same_file(f, &target.file))
                 .map(|(i, _)| i)
                 .collect();
-            if files.is_empty() {
+            let range = target.begin_line..=target.end_line;
+            if files.is_empty() || range.is_empty() {
                 states.push(state);
                 continue;
             }
-            let range = target.begin_line..=target.end_line;
             for (fi, function) in all.iter().chain(absent_in_crate.iter()).enumerate() {
                 let Some(mapped) = mapping.function(function.name_ref, function.func_hash) else {
                     continue;
@@ -106,6 +106,11 @@ impl Targets {
                 if !overlaps {
                     continue;
                 }
+                if fi >= all.len() {
+                    state.outcome.functions.push(function.name.clone());
+                    absent.entry(fi).or_insert_with(|| function.clone());
+                    continue;
+                }
                 // The lines of the target this function owns; a nested closure
                 // is a separate function with its own regions.
                 let mut any = false;
@@ -117,16 +122,12 @@ impl Targets {
                 }
                 if any {
                     state.outcome.functions.push(function.name.clone());
-                    if fi < all.len() {
-                        by_function.entry(fi).or_default().push(states.len());
-                    } else if !absent.contains(function) {
-                        absent.push(function.clone());
-                    }
+                    by_function.entry(fi).or_default().push(states.len());
                 }
             }
             states.push(state);
         }
-        Some(Targets { mapping, states, by_function, absent })
+        Some(Targets { mapping, states, by_function, absent: absent.into_values().collect() })
     }
 
     /// The functions with code in the binary that own target lines, for the

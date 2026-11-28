@@ -747,6 +747,8 @@ fn branchy(x: i32) -> i32 {
 }
 
 #[cfg(all(ephyra_instrumented, feature = "coverage"))]
+const UNCALLED_LINE: u32 = line!() + 3;
+#[cfg(all(ephyra_instrumented, feature = "coverage"))]
 #[allow(dead_code)]
 fn uncalled(x: i32) -> i32 {
     x.wrapping_mul(3)
@@ -815,7 +817,8 @@ fn the_coverage_filter_is_normalized_and_warned_about() {
     assert!(warnings[0].contains("`ephyra_no_such_crate` matches no instrumented"), "{report}");
     assert!(warnings[0].contains("EPHYRA_COVERAGE_FILTER=<crate>"), "{report}");
     // The property's own crate, selecting plenty: no warning.
-    let (_, warnings) = filter_warnings("ephyra");
+    let (report, warnings) = filter_warnings("  ");
+    assert_eq!(report.coverage.unwrap().filter, "ephyra");
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -847,8 +850,11 @@ fn the_coverage_grid_is_written() {
     let mut config = cfg().name("grid::branchy");
     config.tests = 50;
     config.coverage.html = Some(dir.clone());
-    config.coverage.targets =
-        vec![CoverageTarget::new(file!(), BRANCHY_LINE + 2..=BRANCHY_LINE + 2)];
+    config.coverage.filter = "ephyra::runner::tests::branchy".into();
+    config.coverage.targets = vec![
+        CoverageTarget::new(file!(), BRANCHY_LINE + 2..=BRANCHY_LINE + 2),
+        CoverageTarget::new(file!(), UNCALLED_LINE..=UNCALLED_LINE),
+    ];
     config.coverage.targets_file = None;
     let report = check(&config, gens::int(-100i32..=100), |x| branchy(x) == 2);
     let page = report.coverage_html.clone().expect("grid written");
@@ -857,7 +863,6 @@ fn the_coverage_grid_is_written() {
     let html = std::fs::read_to_string(&page).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(html.contains("ephyra::runner::tests::branchy"), "function listed");
-    assert!(html.contains("\"file_index\""), "targets embedded");
     assert!(html.contains("fn branchy(x: i32) -> i32 {"), "source embedded");
     // The page embeds this very file as source, so look at the script
     // tag rather than for the placeholder's absence.
@@ -882,15 +887,15 @@ fn the_coverage_grid_is_written() {
         }),
         "{data}"
     );
-    assert!(
-        data["files"].as_array().unwrap().iter().any(|f| {
-            f["functions"].as_array().unwrap().iter().any(|func| {
-                func["name"] == "ephyra::runner::tests::uncalled" && func["inputs"] == 0
-            })
-        }),
-        "a function without code in the binary"
-    );
     assert_eq!(data["targets"][0]["hits"], 0);
+    let target = &data["targets"][1];
+    let file = target["file_index"].as_u64().expect("target links to a rendered file") as usize;
+    assert_eq!(target["hits"], 0);
+    assert!(data["files"][file]["functions"].as_array().unwrap().iter().any(|f| {
+        f["name"] == "ephyra::runner::tests::uncalled"
+            && f["inputs"] == 0
+            && f["lines"].as_array().unwrap().iter().any(|l| l[0] == UNCALLED_LINE && l[1] == 0)
+    }));
 }
 
 #[cfg(feature = "coverage")]

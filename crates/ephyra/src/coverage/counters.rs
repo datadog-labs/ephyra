@@ -224,20 +224,40 @@ impl Functions {
             if krate.is_empty() {
                 return names::definition(name);
             }
-            let definition = name.contains(&mention).then(|| names::definition(name))??;
+            if krate.is_ascii() && !name.contains(&mention) {
+                return None;
+            }
+            let definition = names::definition(name)?;
             definition.strip_prefix(krate)?.starts_with("::").then_some(definition)
         };
-        let recorded: HashSet<u64> = self.functions.iter().map(|f| f.name_ref).collect();
-        let definitions: HashSet<String> =
-            recorded.iter().filter_map(|&name_ref| definition(name_ref)).collect();
-        let mut absent: BTreeMap<String, Function> = BTreeMap::new();
+        // A library and an integration test can have the same crate name.
+        // Compare file names because builds can remap the directory prefix.
+        let source = |name_ref, func_hash| {
+            let region = mapping.function(name_ref, func_hash)?.regions.first()?;
+            mapping.files[region.file].rsplit('/').next()
+        };
+        let mut recorded = HashSet::new();
+        let mut definitions: HashMap<_, HashSet<_>> = HashMap::new();
+        for f in &self.functions {
+            recorded.insert(f.name_ref);
+            if let Some(path) = definition(f.name_ref) {
+                definitions.entry(source(f.name_ref, f.func_hash)).or_default().insert(path);
+            }
+        }
+        // If a record has no source mapping, match by definition alone.
+        let unmapped = definitions.get(&None);
+        let mut absent = BTreeMap::new();
         for (name_ref, func_hash) in mapping.keys().filter(|(r, _)| !recorded.contains(r)) {
-            let Some(definition) = definition(name_ref).filter(|d| !definitions.contains(d)) else {
+            let Some(path) = definition(name_ref) else { continue };
+            let file = source(name_ref, func_hash);
+            if unmapped.is_some_and(|set| set.contains(&path))
+                || definitions.get(&file).is_some_and(|set| set.contains(&path))
+            {
                 continue;
-            };
+            }
             let name = names::pretty(&self.names[&name_ref]);
             let function = Function { name, name_ref, func_hash, counters: 0..0 };
-            let shortest = absent.entry(definition).or_insert_with(|| function.clone());
+            let shortest = absent.entry((path, file)).or_insert_with(|| function.clone());
             if (function.name.len(), &function.name) < (shortest.name.len(), &shortest.name) {
                 *shortest = function;
             }
@@ -332,11 +352,11 @@ mod runtime {
     /// The layout under which the data section divides into whole records
     /// whose `NameRef`s are names in the names section, judged on the first
     /// records; `None` when no layout fits.
-    fn layout(records: &[u8], by_ref: &HashMap<u64, &str>) -> Option<(usize, usize)> {
+    fn layout(records: &[u8], by_ref: &HashMap<u64, String>) -> Option<(usize, usize)> {
         LAYOUTS
             .iter()
             .copied()
-            .filter(|(size, _)| !records.is_empty() && records.len() % size == 0)
+            .filter(|(size, _)| !records.is_empty() && records.len().is_multiple_of(*size))
             .map(|(size, num_counters_at)| {
                 let resolved = records
                     .chunks_exact(size)
@@ -394,8 +414,7 @@ mod runtime {
             let names = std::slice::from_raw_parts(nb, ne.offset_from(nb).max(0) as usize);
             (records, names, first_counter(__llvm_profile_begin_counters()) as usize)
         };
-        let names = names::parse(names);
-        let by_ref = names::by_ref(&names);
+        let by_ref = names::by_ref(names::parse(names));
         let Some((record_size, num_counters_at)) = layout(records, &by_ref) else {
             return Default::default();
         };
@@ -424,8 +443,7 @@ mod runtime {
             });
         }
         functions.sort_by_key(|f| f.counters.start);
-        let names = by_ref.into_iter().map(|(hash, name)| (hash, name.to_string())).collect();
-        (functions, names)
+        (functions, by_ref)
     }
 }
 

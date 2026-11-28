@@ -36,8 +36,8 @@ pub(crate) fn parse(blob: &[u8]) -> Vec<String> {
 }
 
 /// Map `NameRef` (the low 64 bits of the MD5 of the name) to the name.
-pub(crate) fn by_ref(names: &[String]) -> HashMap<u64, &str> {
-    names.iter().map(|n| (name_ref(n.as_bytes()), n.as_str())).collect()
+pub(crate) fn by_ref(names: Vec<String>) -> HashMap<u64, String> {
+    names.into_iter().map(|n| (name_ref(n.as_bytes()), n)).collect()
 }
 
 /// LLVM's `IndexedInstrProf::ComputeHash`: the first eight bytes of the MD5
@@ -125,7 +125,7 @@ impl<'a> V0<'a> {
     /// The identifier and its disambiguator, as `name#disambiguator`.
     fn identifier(&mut self, out: Option<&mut String>) -> Option<()> {
         let disambiguator = self.tagged(b's')?;
-        self.eat(b'u');
+        let punycode = self.eat(b'u');
         let start = self.at;
         if !self.eat(b'0') {
             while self.symbol.as_bytes().get(self.at).is_some_and(u8::is_ascii_digit) {
@@ -139,7 +139,13 @@ impl<'a> V0<'a> {
         let name = self.symbol.get(self.at..self.at.checked_add(len)?)?;
         self.at += len;
         if let Some(out) = out {
-            out.extend([name, "#", disambiguator]);
+            if punycode {
+                // Decode the identifier as a single-component v0 path.
+                out.push_str(&pretty(&format!("_RCu{}", &self.symbol[start..self.at])));
+            } else {
+                out.push_str(name);
+            }
+            out.extend(["#", disambiguator]);
         }
         Some(())
     }
@@ -379,7 +385,7 @@ mod tests {
                 "a::vk#",
                 &["_RINvCs4ENdUi5qgPG_1a1kKc3c_Kan3_Kj4_EB2_", "_RINvCs9ENdUi5qgPG_1a1kKpKpKpEB2_"],
             ),
-            ("a::tgre_6ka8i#::t_3d#::vf#", &["_RINvNtNtCs4ENdUi5qgPG_1au9gre_6ka8i3__3d1fhEB4_"]),
+            ("a::tgröße#::t_3d#::vf#", &["_RINvNtNtCs4ENdUi5qgPG_1au9gre_6ka8i3__3d1fhEB4_"]),
             (
                 // A method that the trait provides, for `t::Sq` and for `_`.
                 "geo::tShape#::vdescribe#",
@@ -409,6 +415,8 @@ mod tests {
                 assert_eq!(definition(name).as_deref(), Some(path), "{name}");
             }
         }
+        // The encoded spelling of `café` is itself a valid, distinct identifier.
+        assert_ne!(definition("_RNvC1au7caf_dma"), definition("_RNvC1a7caf_dma"));
         for name in ["main", "_ZN3foo3barE", "_RNvB_3foo", "_RNvC1a", "_RN"] {
             assert_eq!(definition(name), None);
         }
@@ -433,7 +441,7 @@ mod tests {
         blob.extend_from_slice(payload);
         let names = parse(&blob);
         assert_eq!(names, vec!["main", "foo::bar"]);
-        let map = by_ref(&names);
+        let map = by_ref(names);
         assert_eq!(map[&name_ref(b"main")], "main");
     }
 
