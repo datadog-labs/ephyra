@@ -29,9 +29,10 @@
 //! `--list`, into `tests.json`.
 //!
 //! The server binds to `127.0.0.1` only and speaks plain HTTP/1.1 from
-//! the standard library. It answers only requests for `127.0.0.1:PORT` or
-//! `localhost:PORT`: the `Host` of every request must be one of them, so
-//! must the `Origin` of a POST that has one, and no site can frame a page.
+//! the standard library. Each request must have one `Host` naming
+//! `127.0.0.1` or `localhost` on the listening port. A POST may omit
+//! `Origin` or specify one HTTP origin using either name on that port.
+//! Pages include `X-Frame-Options: DENY` to prevent framing.
 //!
 //! The only thing it ever starts is `cargo`, on request, one run at a time.
 //! A request names a package of the workspace and an example or a test. It
@@ -399,12 +400,12 @@ pub fn start(options: Options) -> io::Result<Server> {
 struct Request {
     method: String,
     path: String,
-    host: Option<String>,
-    origin: Option<String>,
+    host_allowed: bool,
+    origin_allowed: bool,
     body: Vec<u8>,
 }
 
-fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> {
+fn read_request(reader: &mut BufReader<TcpStream>, port: u16) -> io::Result<Option<Request>> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
@@ -414,8 +415,9 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or("/").to_string();
     let mut content_length = 0usize;
-    let mut host = None;
-    let mut origin = None;
+    // None means the header was absent. A repeated header is always invalid.
+    let mut host_allowed = None;
+    let mut origin_allowed = None;
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
@@ -425,9 +427,12 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
         if let Some(value) = lower.strip_prefix("content-length:") {
             content_length = value.trim().parse().unwrap_or(0);
         } else if let Some(value) = lower.strip_prefix("host:") {
-            host = Some(value.trim().to_string());
+            host_allowed = Some(host_allowed.is_none() && is_this_server(value.trim(), port));
         } else if let Some(value) = lower.strip_prefix("origin:") {
-            origin = Some(value.trim().to_string());
+            let authority = value.trim().strip_prefix("http://");
+            origin_allowed = Some(
+                origin_allowed.is_none() && authority.is_some_and(|a| is_this_server(a, port)),
+            );
         }
     }
     if content_length > 1 << 20 {
@@ -435,7 +440,13 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
     }
     let mut body = vec![0; content_length];
     reader.read_exact(&mut body)?;
-    Ok(Some(Request { method, path, host, origin, body }))
+    Ok(Some(Request {
+        method,
+        path,
+        host_allowed: host_allowed.unwrap_or(false),
+        origin_allowed: origin_allowed.unwrap_or(true),
+        body,
+    }))
 }
 
 fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) -> io::Result<()> {
@@ -470,27 +481,19 @@ fn is_this_server(authority: &str, port: u16) -> bool {
     matches!(host, "127.0.0.1" | "localhost") && given == port.to_string()
 }
 
-/// A browser sends `Origin` on every cross-site POST; only the page itself
-/// (same origin) and non-browser clients (no header) may change state.
-fn same_origin(request: &Request, port: u16) -> bool {
-    request.origin.as_ref().is_none_or(|origin| {
-        origin.strip_prefix("http://").is_some_and(|authority| is_this_server(authority, port))
-    })
-}
-
 fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
     let port = stream.local_addr()?.port();
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut stream = stream;
-    let Some(request) = read_request(&mut reader)? else {
+    let Some(request) = read_request(&mut reader, port)? else {
         return Ok(());
     };
-    if !request.host.as_ref().is_some_and(|host| is_this_server(host, port)) {
+    if !request.host_allowed {
         let refusal =
             format!("only http://127.0.0.1:{port}/ and http://localhost:{port}/ are served");
         return respond(&mut stream, 403, "text/plain", refusal.as_bytes());
     }
-    if request.method == "POST" && !same_origin(&request, port) {
+    if request.method == "POST" && !request.origin_allowed {
         return respond(&mut stream, 403, "text/plain", b"cross-site requests are refused");
     }
     match (request.method.as_str(), request.path.as_str()) {
@@ -1112,10 +1115,9 @@ const INDEX: &str = include_str!("serve.html");
 mod tests {
     use super::*;
 
-    /// The reply to `raw`, an HTTP/1.1 request that names the server unless
-    /// it brings its own `Host`.
+    /// Supply the server's address if an HTTP/1.1 fixture omits `Host`.
     fn reply(addr: SocketAddr, raw: &str) -> String {
-        let raw = if raw.contains("\r\nHost: ") {
+        let raw = if raw.to_ascii_lowercase().contains("\r\nhost:") {
             raw.to_string()
         } else {
             raw.replacen(" HTTP/1.1\r\n", &format!(" HTTP/1.1\r\nHost: {addr}\r\n"), 1)
@@ -1261,6 +1263,14 @@ mod tests {
     }
 
     #[test]
+    fn only_the_default_http_port_can_be_omitted() {
+        for host in ["127.0.0.1", "localhost"] {
+            assert!(is_this_server(host, 80));
+            assert!(!is_this_server(host, 7878));
+        }
+    }
+
+    #[test]
     fn only_requests_for_its_own_address_are_answered() {
         let dir = temp_dir("host");
         fs::write(dir.join("coverage/demo.html"), "<html>demo page</html>").unwrap();
@@ -1272,7 +1282,7 @@ mod tests {
         };
 
         for host in [format!("127.0.0.1:{port}"), format!("LocalHost:{port}")] {
-            assert_eq!(status("GET", "/", &format!("Host: {host}\r\n")), 200, "{host}");
+            assert_eq!(status("GET", "/", &format!("host: {host}\r\n")), 200, "{host}");
         }
         for host in [
             format!("other.example:{port}"),
@@ -1296,6 +1306,8 @@ mod tests {
             }
         }
         assert_eq!(request(addr, "GET / HTTP/1.0\r\n\r\n").0, 403, "no host");
+        let hosts = format!("Host: localhost:{port}\r\nhost: {addr}\r\n");
+        assert_eq!(status("GET", "/", &hosts), 403, "duplicate Host");
 
         for (origin, expected) in [
             (format!("http://127.0.0.1:{port}"), 200),
@@ -1309,6 +1321,8 @@ mod tests {
             let status = status("POST", "/api/targets/clear", &format!("Origin: {origin}\r\n"));
             assert_eq!(status, expected, "{origin}");
         }
+        let origins = format!("Origin: http://localhost:{port}\r\norigin: http://{addr}\r\n");
+        assert_eq!(status("POST", "/api/targets/clear", &origins), 403, "duplicate Origin");
         let page = reply(addr, "GET / HTTP/1.1\r\n\r\n");
         assert!(page.contains("\r\nX-Frame-Options: DENY\r\n"), "{page}");
         server.stop();
