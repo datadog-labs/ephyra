@@ -53,8 +53,9 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
+| [`feature-histogram`](feature-histogram) | #56 | report-histogram | Doğaç Eldenk | Bruno Volpato (#78) |
 
-Four properties catch them all:
+These properties catch the injected bugs.
 
 - [`every_builtin_generator_keeps_its_contract`](../crates/ephyra/tests/gen_contract.rs) catches
   the generator bugs (the first five rows, and `a-choice-runs-other-alternatives-hooks`).
@@ -62,8 +63,8 @@ Four properties catch them all:
   catches the replay bugs (the next four).
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
   catches the verdict bugs (the next five).
-- [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
-  report bugs (the last seven).
+- [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) checks failure reports.
+- [`histograms_count_every_value_once`](../crates/ephyra/src/report/mod.rs) checks feature histogram bounds and counts.
 
 ## An entry
 

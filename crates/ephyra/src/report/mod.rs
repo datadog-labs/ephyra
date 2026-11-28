@@ -561,14 +561,13 @@ impl Series {
     }
 }
 
-/// One bar of a feature histogram: values in `from..=to`. A value on an edge
-/// that two bars share counts in the upper one.
+/// One bucket of a feature histogram.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct Bucket {
     /// Lower bound, inclusive.
     pub from: f64,
-    /// Upper bound, inclusive.
+    /// Upper bound, inclusive unless the next bucket starts here.
     pub to: f64,
     /// Values in the bucket.
     pub count: u64,
@@ -606,12 +605,13 @@ impl FeatureSummary {
         let mean = if sum.is_finite() {
             sum / count as f64
         } else {
+            // Even after division, rounding can push the sum outside the range.
             values.iter().map(|v| v / count as f64).sum::<f64>().clamp(min, max)
         };
         let median = values[values.len() / 2];
         let p90 = values[(values.len() * 9 / 10).min(values.len() - 1)];
         let integral = values.iter().all(|v| v.fract() == 0.0);
-        // Halved where `max - min` overflows.
+        // If the span overflows, compute the bucket starts at half scale.
         let scale = if (max - min).is_finite() { 1.0 } else { 0.5 };
         let span = max * scale - min * scale;
         let width = if integral { ((span + 1.0) / 8.0).ceil() } else { span / 8.0 };
@@ -627,7 +627,7 @@ impl FeatureSummary {
         for (i, &from) in starts.iter().enumerate() {
             let (to, n) = match starts.get(i + 1) {
                 Some(&next) => {
-                    // Above 2^53 the integer before `next` is not `next - 1`.
+                    // At large magnitudes, `next - 1.0` can round back to `next`.
                     let to = if integral { (next - 1.0).min(next.next_down()) } else { next };
                     (to, rest.partition_point(|&v| v < next))
                 },
@@ -772,6 +772,7 @@ mod tests {
         let wide = histogram(&[-f64::MAX, 5e307]);
         assert_eq!((wide.len(), wide[0].2, wide[7].2), (8, 1, 1), "{wide:?}");
         assert_eq!(FeatureSummary::of(vec![f64::MAX; 3]).mean, f64::MAX);
+        assert_eq!(FeatureSummary::of(vec![f64::MAX, f64::MAX / 2.0]).mean, f64::MAX * 0.75);
         // Above 2^53 an `f64` holds only even integers.
         let exact = 2f64.powi(53);
         assert_eq!(histogram(&[exact, exact]), [(exact, exact, 2)]);
@@ -811,7 +812,11 @@ mod tests {
                 for (i, bucket) in histogram.iter().enumerate() {
                     let next = histogram.get(i + 1).map_or(f64::INFINITY, |next| next.from);
                     assert!(bucket.from <= bucket.to && bucket.from < next, "{histogram:?}");
-                    assert!(bucket.to < next || (!integral && bucket.to == next), "{histogram:?}");
+                    if integral {
+                        assert!(bucket.to < next, "{histogram:?}");
+                    } else {
+                        assert_eq!(bucket.to, next.min(max), "{histogram:?}");
+                    }
                     let inside = values.iter().filter(|&&v| bucket.from <= v && v < next);
                     assert!(inside.clone().all(|&v| v <= bucket.to), "{histogram:?}");
                     assert_eq!(inside.count() as u64, bucket.count, "{histogram:?}");
