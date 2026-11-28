@@ -29,9 +29,10 @@
 //! `--list`, into `tests.json`.
 //!
 //! The server binds to `127.0.0.1` only and speaks plain HTTP/1.1 from
-//! the standard library. It answers only requests for `127.0.0.1:PORT` or
-//! `localhost:PORT`: the `Host` of every request must be one of them, so
-//! must the `Origin` of a POST that has one, and no site can frame a page.
+//! the standard library. Each request must have one `Host` naming
+//! `127.0.0.1` or `localhost` on the listening port. A POST may omit
+//! `Origin` or specify one HTTP origin using either name on that port.
+//! Pages include `X-Frame-Options: DENY` to prevent framing.
 //!
 //! The only thing it ever starts is `cargo`, on request, one run at a time.
 //! A request names a package of the workspace and an example or a test. It
@@ -408,12 +409,12 @@ pub fn start(options: Options) -> io::Result<Server> {
 struct Request {
     method: String,
     path: String,
-    host: Option<String>,
-    origin: Option<String>,
+    host_allowed: bool,
+    origin_allowed: bool,
     body: Vec<u8>,
 }
 
-fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> {
+fn read_request(reader: &mut BufReader<TcpStream>, port: u16) -> io::Result<Option<Request>> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
@@ -423,8 +424,9 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or("/").to_string();
     let mut content_length = 0usize;
-    let mut host = None;
-    let mut origin = None;
+    // None means the header was absent. A repeated header is always invalid.
+    let mut host_allowed = None;
+    let mut origin_allowed = None;
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
@@ -434,9 +436,12 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
         if let Some(value) = lower.strip_prefix("content-length:") {
             content_length = value.trim().parse().unwrap_or(0);
         } else if let Some(value) = lower.strip_prefix("host:") {
-            host = Some(value.trim().to_string());
+            host_allowed = Some(host_allowed.is_none() && is_this_server(value.trim(), port));
         } else if let Some(value) = lower.strip_prefix("origin:") {
-            origin = Some(value.trim().to_string());
+            let authority = value.trim().strip_prefix("http://");
+            origin_allowed = Some(
+                origin_allowed.is_none() && authority.is_some_and(|a| is_this_server(a, port)),
+            );
         }
     }
     if content_length > 1 << 20 {
@@ -444,7 +449,13 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
     }
     let mut body = vec![0; content_length];
     reader.read_exact(&mut body)?;
-    Ok(Some(Request { method, path, host, origin, body }))
+    Ok(Some(Request {
+        method,
+        path,
+        host_allowed: host_allowed.unwrap_or(false),
+        origin_allowed: origin_allowed.unwrap_or(true),
+        body,
+    }))
 }
 
 fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) -> io::Result<()> {
@@ -479,27 +490,19 @@ fn is_this_server(authority: &str, port: u16) -> bool {
     matches!(host, "127.0.0.1" | "localhost") && given == port.to_string()
 }
 
-/// A browser sends `Origin` on every cross-site POST; only the page itself
-/// (same origin) and non-browser clients (no header) may change state.
-fn same_origin(request: &Request, port: u16) -> bool {
-    request.origin.as_ref().is_none_or(|origin| {
-        origin.strip_prefix("http://").is_some_and(|authority| is_this_server(authority, port))
-    })
-}
-
 fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
     let port = stream.local_addr()?.port();
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut stream = stream;
-    let Some(request) = read_request(&mut reader)? else {
+    let Some(request) = read_request(&mut reader, port)? else {
         return Ok(());
     };
-    if !request.host.as_ref().is_some_and(|host| is_this_server(host, port)) {
+    if !request.host_allowed {
         let refusal =
             format!("only http://127.0.0.1:{port}/ and http://localhost:{port}/ are served");
         return respond(&mut stream, 403, "text/plain", refusal.as_bytes());
     }
-    if request.method == "POST" && !same_origin(&request, port) {
+    if request.method == "POST" && !request.origin_allowed {
         return respond(&mut stream, 403, "text/plain", b"cross-site requests are refused");
     }
     match (request.method.as_str(), request.path.as_str()) {
@@ -522,13 +525,13 @@ fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
             }
         },
         ("POST", path @ ("/api/run" | "/api/discover")) => {
+            let (given, forwarded) = split_args(&state.options.cargo_args);
             let started = if path == "/api/run" {
                 run_request(state, &request.body).and_then(|(name, spec)| {
                     let package = spec.as_ref().and_then(|s| s.package.as_deref());
-                    let given = &state.options.cargo_args;
                     let members = workspace_members(&state.options.cargo);
                     let (extra, notes) = cargo_args_for(package, given, &members);
-                    let args = run_args(spec.as_ref(), &extra)?;
+                    let args = run_args(spec.as_ref(), &extra, forwarded)?;
                     if let Some(package) = package {
                         check_package(package, given, &members)?;
                     }
@@ -536,7 +539,7 @@ fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
                 })
             } else {
                 let members = workspace_members(&state.options.cargo);
-                let (extra, notes) = cargo_args_for(None, &state.options.cargo_args, &members);
+                let (extra, notes) = cargo_args_for(None, given, &members);
                 let mut args = vec!["test".to_string()];
                 args.extend(extra);
                 args.extend(["--no-run", "--message-format=json"].map(String::from));
@@ -622,10 +625,22 @@ fn run_request(state: &State, body: &[u8]) -> Result<(String, Option<RunSpec>), 
     Ok(("all tests".to_string(), None))
 }
 
+/// Split at the end of options for Cargo or the test harness.
+fn split_args(args: &[String]) -> (&[String], &[String]) {
+    match args.iter().position(|arg| arg == "--") {
+        Some(i) => (&args[..i], &args[i + 1..]),
+        None => (args, &[]),
+    }
+}
+
 /// The cargo arguments for a spec (`None` runs every test). Its values come
 /// from a request or a report file: they are passed where neither cargo nor
 /// the test harness reads flags, and one that looks like a flag is refused.
-fn run_args(spec: Option<&RunSpec>, extra: &[String]) -> Result<Vec<String>, String> {
+fn run_args(
+    spec: Option<&RunSpec>,
+    extra: &[String],
+    forwarded: &[String],
+) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = match spec {
         None => ["test", "--tests"].map(String::from).into(),
         Some(spec) => {
@@ -652,7 +667,18 @@ fn run_args(spec: Option<&RunSpec>, extra: &[String]) -> Result<Vec<String>, Str
     };
     args.extend_from_slice(extra);
     if let Some(test) = spec.filter(|s| s.kind != "example").and_then(|s| s.test.as_deref()) {
-        args.extend(["--", "--exact", "--", test].map(String::from));
+        let (options, filters) = split_args(forwarded);
+        args.push("--".into());
+        args.extend_from_slice(options);
+        if !options.iter().any(|arg| arg == "--exact") {
+            args.push("--exact".into());
+        }
+        args.push("--".into());
+        args.extend_from_slice(filters);
+        args.push(test.to_string());
+    } else if !forwarded.is_empty() {
+        args.push("--".into());
+        args.extend_from_slice(forwarded);
     }
     Ok(args)
 }
@@ -1194,10 +1220,9 @@ const INDEX: &str = include_str!("serve.html");
 mod tests {
     use super::*;
 
-    /// The reply to `raw`, an HTTP/1.1 request that names the server unless
-    /// it brings its own `Host`.
-    fn reply(addr: SocketAddr, raw: &str) -> String {
-        let raw = if raw.contains("\r\nHost: ") {
+    /// Supply the server's address if an HTTP/1.1 fixture omits `Host`.
+    fn reply(addr: SocketAddr, raw: &str) -> (String, String) {
+        let raw = if raw.to_ascii_lowercase().contains("\r\nhost:") {
             raw.to_string()
         } else {
             raw.replacen(" HTTP/1.1\r\n", &format!(" HTTP/1.1\r\nHost: {addr}\r\n"), 1)
@@ -1205,15 +1230,28 @@ mod tests {
         let mut stream = TcpStream::connect(addr).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         stream.write_all(raw.as_bytes()).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
+        // A complete reply ends after Content-Length bytes, even if the socket
+        // closes with a reset instead of EOF.
+        let mut reader = BufReader::new(stream);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            let n = reader.read_line(&mut headers).unwrap_or_else(|e| panic!("{raw:?}: {e}"));
+            assert_ne!(n, 0, "incomplete headers for {raw:?}");
+        }
+        let length = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .expect("expected a finite response")
+            .parse()
+            .unwrap();
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap_or_else(|e| panic!("body for {raw:?}: {e}"));
+        (headers, String::from_utf8(body).unwrap())
     }
 
     fn request(addr: SocketAddr, raw: &str) -> (u16, String) {
-        let response = reply(addr, raw);
-        let status = response.split_whitespace().nth(1).unwrap().parse().unwrap();
-        let body = response.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+        let (headers, body) = reply(addr, raw);
+        let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, body)
     }
 
@@ -1343,6 +1381,14 @@ mod tests {
     }
 
     #[test]
+    fn only_the_default_http_port_can_be_omitted() {
+        for host in ["127.0.0.1", "localhost"] {
+            assert!(is_this_server(host, 80));
+            assert!(!is_this_server(host, 7878));
+        }
+    }
+
+    #[test]
     fn only_requests_for_its_own_address_are_answered() {
         let dir = temp_dir("host");
         fs::write(dir.join("coverage/demo.html"), "<html>demo page</html>").unwrap();
@@ -1354,30 +1400,33 @@ mod tests {
         };
 
         for host in [format!("127.0.0.1:{port}"), format!("LocalHost:{port}")] {
-            assert_eq!(status("GET", "/", &format!("Host: {host}\r\n")), 200, "{host}");
+            assert_eq!(status("GET", "/", &format!("host: {host}\r\n")), 200, "{host}");
         }
         for host in [
-            format!("other.example:{port}"),
             format!("127.0.0.1.other.example:{port}"),
             format!("127.0.0.1:{other_port}"),
             "localhost".to_string(),
             String::new(),
         ] {
-            for (method, path) in [
-                ("GET", "/"),
-                ("GET", "/api/state"),
-                ("GET", "/api/run"),
-                ("GET", "/api/events"),
-                ("GET", "/grid/demo.html"),
-                ("GET", "/nowhere"),
-                ("POST", "/api/targets/clear"),
-                ("DELETE", "/"),
-            ] {
-                let status = status(method, path, &format!("Host: {host}\r\n"));
-                assert_eq!(status, 403, "{method} {path} for `{host}`");
-            }
+            assert_eq!(status("GET", "/", &format!("Host: {host}\r\n")), 403, "{host}");
         }
         assert_eq!(request(addr, "GET / HTTP/1.0\r\n\r\n").0, 403, "no host");
+        let hosts = format!("Host: localhost:{port}\r\nhost: {addr}\r\n");
+        assert_eq!(status("GET", "/", &hosts), 403, "duplicate Host");
+
+        let foreign = format!("Host: other.example:{port}\r\n");
+        for (method, path) in [
+            ("GET", "/"),
+            ("GET", "/api/state"),
+            ("GET", "/api/run"),
+            ("GET", "/api/events"),
+            ("GET", "/grid/demo.html"),
+            ("GET", "/nowhere"),
+            ("POST", "/api/targets/clear"),
+            ("DELETE", "/"),
+        ] {
+            assert_eq!(status(method, path, &foreign), 403, "{method} {path}");
+        }
 
         for (origin, expected) in [
             (format!("http://127.0.0.1:{port}"), 200),
@@ -1391,8 +1440,10 @@ mod tests {
             let status = status("POST", "/api/targets/clear", &format!("Origin: {origin}\r\n"));
             assert_eq!(status, expected, "{origin}");
         }
-        let page = reply(addr, "GET / HTTP/1.1\r\n\r\n");
-        assert!(page.contains("\r\nX-Frame-Options: DENY\r\n"), "{page}");
+        let origins = format!("Origin: http://localhost:{port}\r\norigin: http://{addr}\r\n");
+        assert_eq!(status("POST", "/api/targets/clear", &origins), 403, "duplicate Origin");
+        let (headers, _) = reply(addr, "GET / HTTP/1.1\r\n\r\n");
+        assert!(headers.contains("\r\nX-Frame-Options: DENY\r\n"), "{headers}");
         server.stop();
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1415,7 +1466,7 @@ mod tests {
             test: Some("planted::bst".into()),
         };
         assert_eq!(
-            run_args(Some(&spec), &extra).unwrap(),
+            run_args(Some(&spec), &extra, &[]).unwrap(),
             [
                 "test",
                 "--package=ephyra",
@@ -1435,11 +1486,14 @@ mod tests {
             test: None,
         };
         assert_eq!(
-            run_args(Some(&example), &[]).unwrap(),
+            run_args(Some(&example), &[], &[]).unwrap(),
             ["run", "--package=ephyra", "--example=bst"]
         );
-        assert_eq!(run_args(None, &extra).unwrap(), ["test", "--tests", "--features", "coverage"]);
-        assert!(run_args(Some(&RunSpec { package: None, ..spec }), &[]).is_err());
+        assert_eq!(
+            run_args(None, &extra, &[]).unwrap(),
+            ["test", "--tests", "--features", "coverage"]
+        );
+        assert!(run_args(Some(&RunSpec { package: None, ..spec }), &[], &[]).is_err());
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(shell_quote("plain"), "plain");
     }
@@ -1461,22 +1515,30 @@ mod tests {
                 ("test", RunSpec { test: value(), ..spec.clone() }),
             ] {
                 for kind in ["test", "example"] {
-                    let error = run_args(Some(&RunSpec { kind: kind.into(), ..spec.clone() }), &[])
-                        .unwrap_err();
+                    let error =
+                        run_args(Some(&RunSpec { kind: kind.into(), ..spec.clone() }), &[], &[])
+                            .unwrap_err();
                     assert!(error.ends_with(&format!("is not the name of a {what}")), "{error}");
                 }
             }
         }
 
-        // The test harness takes the name as it is passed.
-        let args = run_args(Some(&RunSpec { kind: "test".into(), ..spec }), &[]).unwrap();
-        let harness_args = args.iter().skip_while(|a| *a != "--").skip(1);
-        let listed = Command::new(std::env::current_exe().unwrap())
-            .args(["--list", "--format", "terse"])
-            .args(harness_args)
-            .output()
-            .unwrap();
-        assert_eq!(parse_test_list(&String::from_utf8_lossy(&listed.stdout)), [this]);
+        // A partial name must match nothing, even with harness options.
+        let list = |test: &str, forwarded: &[String]| {
+            let spec = RunSpec { kind: "test".into(), test: Some(test.into()), ..spec.clone() };
+            let args = run_args(Some(&spec), &[], forwarded).unwrap();
+            let (_, harness_args) = split_args(&args);
+            let listed = Command::new(std::env::current_exe().unwrap())
+                .args(["--list", "--format", "terse"])
+                .args(harness_args)
+                .output()
+                .unwrap();
+            assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+            parse_test_list(&String::from_utf8_lossy(&listed.stdout))
+        };
+        assert_eq!(list(this, &[]), [this]);
+        assert_eq!(list(this, &["--exact".into(), "--".into()]), [this]);
+        assert!(list("serve::tests::run", &["--nocapture".into()]).is_empty());
     }
 
     #[test]
@@ -1615,7 +1677,7 @@ mod tests {
             dir: dir.clone(),
             port: 0,
             cargo: fake.clone(),
-            cargo_args: vec!["--features".into(), "coverage".into()],
+            cargo_args: ["--features", "coverage", "--", "--nocapture"].map(String::from).into(),
             ..Options::default()
         };
         let server = start(options).unwrap();
@@ -1642,7 +1704,7 @@ mod tests {
             log["lines"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(
             lines.contains(
-                &"args: test --package=ephyra --tests --features coverage -- --exact -- planted::bst"
+                &"args: test --package=ephyra --tests --features coverage -- --nocapture --exact -- planted::bst"
             ),
             "{lines:?}"
         );
@@ -1665,7 +1727,10 @@ mod tests {
         );
         assert_eq!(status, 202);
         let command = wait_idle(addr)["command"].to_string();
-        assert!(command.contains(" run --package=p --example=ex --features coverage"), "{command}");
+        assert!(
+            command.contains(" run --package=p --example=ex --features coverage -- --nocapture"),
+            "{command}"
+        );
         server.stop();
         thread::sleep(Duration::from_millis(500));
         let _ = fs::remove_dir_all(&dir);
