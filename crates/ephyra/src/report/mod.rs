@@ -389,9 +389,8 @@ pub struct Report {
     pub discarded: u64,
     /// Generation attempts made (passing, discarded and failing).
     pub iterations: u64,
-    /// Whether the random phase ended because `Config::budget_ms` ran out
-    /// before `Config::tests` inputs had passed, or a shipped search loop
-    /// ended because it ran out before the loop's fuel.
+    /// Whether `Config::budget_ms` stopped the random phase or a shipped
+    /// search loop early.
     pub stopped_by_budget: bool,
     /// The `max_size` the run used.
     pub max_size: usize,

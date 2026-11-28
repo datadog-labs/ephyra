@@ -105,34 +105,45 @@ fn one_passing_test_or_no_attempt_at_all_is_still_a_pass() {
     }
 }
 
-/// Each shipped search loop, for a thousand iterations of 5 ms.
-fn slow_loops(config: &Config) -> [Report; 3] {
+/// Each property call takes longer than the limits used below.
+fn slow_loops(config: &Config, fuel: u64) -> [Report; 3] {
     let slow = |_: u8| {
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(10));
         true
     };
     let mut fuzz = Run::new(config, gens::int(0u8..=9), slow);
-    loops::fuzz(&mut fuzz, &mut loops::Fifo::new(), 1_000);
+    loops::fuzz(&mut fuzz, &mut loops::Fifo::new(), fuel);
     let fuzz = fuzz.finish();
     let mut target = Run::new(config, gens::int(0u8..=9), slow);
-    loops::target(&mut target, &mut loops::Heap::new(), 1_000);
+    loops::target(&mut target, &mut loops::Heap::new(), fuel);
     let target = target.finish();
     let mut perf_fuzz = Run::new(config, gens::int(0u8..=9), slow);
-    loops::perf_fuzz(&mut perf_fuzz, &mut loops::Heap::new(), 1_000);
+    loops::perf_fuzz(&mut perf_fuzz, &mut loops::Heap::new(), fuel);
     [fuzz, target, perf_fuzz.finish()]
 }
 
 #[test]
 fn shipped_loops_stop_at_the_time_limits() {
-    for limit in [Duration::ZERO, Duration::from_millis(50)] {
-        for report in slow_loops(&cfg().budget(limit)) {
+    for limit in [Duration::ZERO, Duration::from_millis(5)] {
+        for report in slow_loops(&cfg().budget(limit), 2) {
             assert_eq!(report.status, Status::Passed, "{report}");
             assert!(report.stopped_by_budget, "{report}");
-            assert!((1..1_000).contains(&report.tests), "{report}");
+            assert_eq!(report.tests, 1, "{report}");
         }
-        for report in slow_loops(&cfg().timeout(limit)) {
+        for report in slow_loops(&cfg().timeout(limit), 2) {
             assert_eq!(report.status, Status::TimedOut, "{report}");
-            assert!(report.iterations < 1_000, "{report}");
+            assert!(report.iterations < 2, "{report}");
+        }
+    }
+}
+
+#[test]
+fn shipped_loops_report_a_timeout_even_when_fuel_or_budget_runs_out() {
+    let config = cfg().timeout(Duration::from_millis(5));
+    for (config, fuel) in [(config.clone(), 1), (config.budget(Duration::from_millis(8)), 2)] {
+        for report in slow_loops(&config, fuel) {
+            assert_eq!(report.status, Status::TimedOut, "{report}");
+            assert!(!report.stopped_by_budget, "{report}");
         }
     }
 }

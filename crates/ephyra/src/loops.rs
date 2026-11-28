@@ -497,8 +497,12 @@ fn drive<G, R, P, S>(
 {
     for _ in 0..fuel {
         if !step(run, pool, &score, &useful) {
-            break;
+            return;
         }
+    }
+    // The last iteration can exceed the timeout without another step to check it.
+    if fuel > 0 && run.report().status == Status::Passed {
+        run.timed_out();
     }
 }
 

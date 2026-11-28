@@ -125,6 +125,9 @@ the code under test, is a failure, with its message and location.
 
 ## Running
 
+The run checks its time limits between inputs. Neither limit can interrupt
+a generator or property call.
+
 ```rust
 let config = Config::default()
     .tests(20_000)                           // passing tests to require
@@ -150,6 +153,7 @@ Environment variables (no recompilation):
 | Variable | Effect |
 |---|---|
 | `EPHYRA_TESTS`, `EPHYRA_SEED`, `EPHYRA_BUDGET_MS`, `EPHYRA_MAX_SIZE` | The budget and the seed |
+| `EPHYRA_TIMEOUT_MS` | Set the run timeout in milliseconds |
 | `EPHYRA_REPLAY=seed:iteration` | Test that one input first; the report prints the line |
 | `EPHYRA_FAILURES=N` | Collect up to N distinct failures instead of stopping at the first |
 | `EPHYRA_SHRINK=0` | Report the original failing input |
@@ -269,6 +273,11 @@ ranked by `target(score)`), `perf_fuzz` (toward slow inputs), and with the
 and mutations; the search loops ignore `Config::tests` and the discard limit,
 but stop early at the time budget and the timeout. Call `run.finish()`
 afterwards.
+
+`fuzz`, `target` and `perf_fuzz` check both limits before each iteration
+and the timeout again when fuel runs out. If both limits expire, the
+timeout takes priority. After a failure, `localize` and `causality`
+use their own limits.
 
 Pools: `Fifo::new()`, `Fifo::with_energy(n)`, `Heap::new()`, `Filo`,
 `Singleton::new(policy)`, `DoubleQueue::new()`. Each seed gets 100 mutations
