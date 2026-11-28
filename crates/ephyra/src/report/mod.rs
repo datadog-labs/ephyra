@@ -33,9 +33,8 @@ pub enum Status {
     Passed,
     /// A counterexample was found. See [`Report::failure`].
     Failed,
-    /// Too many inputs were discarded (see
-    /// [`Config::max_discard_ratio`](crate::Config::max_discard_ratio)), or
-    /// the run ended with discarded inputs and no passing test.
+    /// The search exceeded the [discard limit](crate::Config::max_discard_ratio)
+    /// or would otherwise have passed with only discarded inputs.
     GaveUp,
     /// The run exceeded [`Config::timeout_ms`](crate::Config::timeout_ms).
     TimedOut,

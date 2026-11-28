@@ -111,9 +111,9 @@ verdict to `()`. A panic anywhere in it, including in the code under test, is
 a failure, with its message and location.
 
 - Prefer `()` with `assert!` and `assert_eq!` (which prints both values).
-- Skip inputs that don't apply with `ephyra::assume!(cond)`; too many
-  discards end the run with `GaveUp`, and a run that ends with discards and
-  no passing test is reported as `GaveUp` too.
+- Use `ephyra::assume!(cond)` to skip inputs that do not apply. The run
+  reports `GaveUp` if it exceeds the discard limit or would otherwise pass
+  with only discarded inputs.
 - Shrinking keeps "the same failure": the same kind and, for a panic, the
   same file and line. Give each check its own `assert!` line so shrinking
   never drifts from one bug to another. An `Err` or `TestResult::fail` from

@@ -119,8 +119,8 @@ pub struct Config {
     /// many generation attempts at each successive size. Default 100.
     pub max_size: usize,
     /// Give up once more than `max_discard_ratio * tests` inputs have been
-    /// discarded. A run that ends earlier, with discarded inputs and no
-    /// passing test, gives up too. Default 10.
+    /// discarded. A run that would otherwise pass with only discarded
+    /// inputs also gives up. Default 10.
     pub max_discard_ratio: f64,
     /// Stop with `TimedOut` after this many milliseconds, measured from
     /// the end of coverage setup. Default none.
