@@ -29,25 +29,31 @@ use {
 };
 
 /// How often an input that does not render as stored is regenerated. A hash
-/// collection of two items then shows only one of its two orders once in
-/// 65,536 times.
+/// collection may never reproduce the saved order within this limit.
 #[cfg(feature = "json")]
 const REGENERATIONS: usize = 16;
 
-/// The value that renders as `stored`, a rendering cut at `limit` characters:
-/// `first`, or one of those that `again` generates from the same point. Hash
-/// collections render in another order every time, so when no rendering is
-/// the stored one but they differ among themselves, `first` will do if it has
-/// the same words in another order. The flag is whether it renders as stored.
+#[cfg(feature = "json")]
+mod order;
+#[cfg(feature = "json")]
+use order::reordered;
+
+/// Prefer the saved rendering because the failure may depend on iteration
+/// order. Only accept reordered entries if regenerating the input changes
+/// its rendering. The flag indicates an exact match.
 #[cfg(feature = "json")]
 fn as_stored<T: Debug>(
     stored: &str,
     limit: usize,
     first: T,
+    debug: &str,
     mut again: impl FnMut() -> Option<T>,
 ) -> Option<(T, bool)> {
-    let debug = format!("{first:?}");
-    if cap(debug.clone(), limit) == stored {
+    let prefix = stored.strip_suffix('…').filter(|shown| shown.chars().count() == limit);
+    let matches = |text: &str| {
+        text == stored || prefix.is_some_and(|p| text.len() > p.len() && text.starts_with(p))
+    };
+    if matches(debug) {
         return Some((first, true));
     }
     let mut unordered = false;
@@ -55,32 +61,11 @@ fn as_stored<T: Debug>(
         let value = again()?;
         let text = format!("{value:?}");
         unordered |= text != debug;
-        if cap(text, limit) == stored {
+        if matches(&text) {
             return Some((value, true));
         }
     }
-    (unordered && reordered(stored, &debug)).then_some((first, false))
-}
-
-/// Whether the words of `stored`, and the marks between them, are those of
-/// `debug` in another order. A cut rendering shows only some of them: it is
-/// better to replay an input that may have changed than to skip one that did
-/// not.
-#[cfg(feature = "json")]
-fn reordered(stored: &str, debug: &str) -> bool {
-    let mark = |c: char| !c.is_alphanumeric();
-    let words = |text| str::split(text, mark).chain(str::matches(text, mark)).collect::<Vec<_>>();
-    let (shown, cut) = match stored.strip_suffix('…') {
-        Some(shown) => (shown, true),
-        None => (stored, false),
-    };
-    // A cut word may go on behind the cut.
-    let shown = if cut { shown.trim_end_matches(char::is_alphanumeric) } else { shown };
-    let (mut some, mut all) = (words(shown), words(debug));
-    some.sort_unstable();
-    all.sort_unstable();
-    let mut rest = all.iter();
-    (cut || some.len() == all.len()) && some.iter().all(|word| rest.any(|other| other == word))
+    (unordered && reordered(stored, debug)).then_some((first, false))
 }
 
 impl<G, R, P> Run<G, P>
@@ -144,10 +129,11 @@ where
                     self.report.warn("regressions", format!("stored input {point} could not be regenerated (discarded or the generator panicked)"));
                     continue;
                 };
-                let debug = cap(format!("{:?}", input.value), limit);
+                let debug = format!("{:?}", input.value);
                 let again = || self.regenerate(point);
-                let found = as_stored(&entry.debug, limit, input.value, again);
+                let found = as_stored(&entry.debug, limit, input.value, &debug, again);
                 let Some((value, same_order)) = found else {
+                    let debug = cap(debug, limit);
                     self.report.regressions.stale += 1;
                     self.report.warn(
                         "regressions",
@@ -226,11 +212,32 @@ mod tests {
     }
 
     #[test]
-    fn an_input_is_the_stored_one_when_a_rendering_or_its_words_match() {
+    fn reordering_preserves_map_entries_and_ordered_fields() {
+        assert!(!reordered("{1: true, 2: false}", "{2: true, 1: false}"));
+        assert!(!reordered("{-1, 2}", "{-2, 1}"));
+        assert!(!reordered("({1, 2}, [3, 4])", "({2, 1}, [4, 3])"));
+        assert!(!reordered(r#"({1, 2}, "{3, 4}")"#, r#"({2, 1}, "{4, 3}")"#));
+        assert!(!reordered("{2: f…", "{1: false, 2: true}"));
+        assert!(!reordered("{1, 1…", "{2, 1}"));
+    }
+
+    #[test]
+    fn every_visible_prefix_of_reordered_nested_entries_matches() {
+        let stored = r#"({2, 1}, Row { map: {"é, \"}": {(2, 1), (1, 2)}, "x": {}}, end: '}' })"#;
+        let debug = r#"({1, 2}, Row { map: {"x": {}, "é, \"}": {(1, 2), (2, 1)}}, end: '}' })"#;
+        for limit in 0..=stored.chars().count() {
+            let shown = cap(stored.to_owned(), limit);
+            assert!(reordered(&shown, debug), "{shown}");
+        }
+    }
+
+    #[test]
+    fn replay_prefers_an_exact_match_and_keeps_stable_changes_stale() {
         let found = |stored: &str, renderings: &'static [&'static str]| {
             let mut texts = renderings.iter().cycle().map(|text| Text(text));
             let first = texts.next().unwrap();
-            as_stored(stored, 8, first, || texts.next()).map(|(text, same)| (text.0, same))
+            let debug = first.0;
+            as_stored(stored, 8, first, debug, || texts.next()).map(|(text, same)| (text.0, same))
         };
         assert_eq!(found("[1]", &["[1]"]), Some(("[1]", true)));
         assert_eq!(found("[1]", &["[2]"]), None, "a stable rendering must match");
@@ -245,6 +252,6 @@ mod tests {
         let four = &["{4, 3, 2, 1}", "{4, 2, 3, 1}"];
         assert_eq!(found("{1, 2, 3…", four), Some(("{4, 3, 2, 1}", false)), "cut");
         assert_eq!(found("{1, 5, 3…", four), None, "another item, cut");
-        assert!(as_stored("{1}", 8, Text("{2}"), || None).is_none(), "no longer generated");
+        assert!(as_stored("{1}", 8, Text("{2}"), "{2}", || None).is_none(), "no longer generated");
     }
 }
