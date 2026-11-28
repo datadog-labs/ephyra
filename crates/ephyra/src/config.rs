@@ -23,9 +23,11 @@
 //! variables. Problems (unknown `EPHYRA_*` names, unparsable values) are
 //! reported as `config_env` health warnings, never silently ignored.
 //!
-//! The file changes only the fields it mentions, in nested objects too:
-//! `{ "shrink": { "max_steps": 5 } }` keeps `shrink.enabled`. `null` clears
-//! an optional field. A file with a problem changes nothing.
+//! The file overrides only the fields it contains. For example,
+//! `{ "shrink": { "max_steps": 5 } }` preserves `shrink.enabled`.
+//! `null` clears an optional setting. A replay point and a coverage target
+//! list are each replaced as a whole. If the file is invalid, none of its
+//! settings apply.
 //!
 //! | Variable | Field |
 //! |---|---|
@@ -627,11 +629,11 @@ impl Config {
         serde_json::from_str(json)
     }
 
-    /// This configuration with the fields that `json` mentions taken from it.
+    /// Apply the file to a copy so that an invalid group cannot leave partial changes.
     #[cfg(feature = "json")]
     fn with_json(&self, json: &str) -> Result<Self, serde_json::Error> {
         let mut parsed = Self::from_json(json)?;
-        // Not read from JSON, so it stays even if `json` mentions it.
+        // Serde skips the callback even if the file has a `signature` key.
         parsed.signature = self.signature.clone();
         let mut config = self.clone();
         config.overlay(parsed, &serde_json::from_str(json)?)?;
@@ -746,11 +748,10 @@ impl Config {
     }
 }
 
-/// Defines `overlay`, which takes from `parsed` the fields that `json`, the
-/// value it was parsed from, mentions. The groups after the `;` are taken
-/// field by field. The other values never go through JSON, which cannot hold
-/// all of them (an infinite ratio, a path that is not UTF-8). The pattern has
-/// no `..`, so a new field does not compile until it is listed.
+/// Copy only the named fields from the parsed file. Recurse into the groups
+/// after `;`. This avoids serializing code settings such as infinite ratios
+/// and non-UTF-8 paths. The exhaustive pattern catches missing fields at
+/// compile time.
 #[cfg(feature = "json")]
 macro_rules! overlay {
     ($($t:ident { $($field:ident),* $(; $($group:ident),*)? })*) => {$(
@@ -854,9 +855,15 @@ mod tests {
     #[cfg(feature = "json")]
     #[test]
     fn config_file_then_variables() {
-        let dir = std::env::temp_dir().join(format!("ephyra-config-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cfg.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cfg.json");
+        let file = ("EPHYRA_CONFIG", path.to_str().unwrap());
+        let code = Config::default().tests(50).seed(7).failures(3).no_regressions();
+        std::fs::write(&path, r#"{ "max_size": 5 }"#).unwrap();
+        let (config, problems) = code.clone().apply_env_vars(vars(&[file]));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config, code.clone().max_size(5));
+
         std::fs::write(
             &path,
             r#"{
@@ -867,15 +874,11 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let mut code = Config::default()
-            .tests(50)
-            .seed(8)
+        let mut code = code
             .max_discard_ratio(f64::INFINITY)
             .timeout(Duration::from_secs(1))
-            .failures(3)
             .signature(|_| "one".to_string())
-            .no_shrink()
-            .no_regressions();
+            .no_shrink();
         code.target.pool_size = 2;
         code.coverage.filter = "my_lib".to_string();
         code.locate.enabled = false;
@@ -890,7 +893,6 @@ mod tests {
         expected.locate.top = 4;
         expected.regressions.replay = true;
         expected.report.samples = 1;
-        let file = ("EPHYRA_CONFIG", path.to_str().unwrap());
         let (config, problems) = code.clone().apply_env_vars(vars(&[file, ("EPHYRA_TESTS", "9")]));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(config.tests, 9, "variables beat the file");
@@ -914,10 +916,9 @@ mod tests {
             assert!(problems[0].contains("EPHYRA_CONFIG"), "{problems:?}");
             assert_eq!(config, code, "{text}");
         }
-        let (_, problems) =
-            Config::default().apply_env_vars(vars(&[("EPHYRA_CONFIG", "/nonexistent/cfg.json")]));
+        std::fs::remove_file(&path).unwrap();
+        let (_, problems) = code.apply_env_vars(vars(&[file]));
         assert_eq!(problems.len(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(feature = "json")]
