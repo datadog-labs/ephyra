@@ -121,7 +121,21 @@ impl fmt::Display for Report {
             },
             Status::Aborted => {
                 let abort = self.abort.as_ref().expect("Aborted reports carry an abort");
-                writeln!(f, "ephyra: ABORTED, the generator panicked: {}", abort.message)?;
+                // A generator panic can also be followed by a search error.
+                if abort.location.is_none()
+                    && self
+                        .health
+                        .iter()
+                        .any(|w| w.kind == super::SEARCH_ERROR && w.message == abort.message)
+                {
+                    writeln!(
+                        f,
+                        "ephyra: ABORTED, search error after {} passing tests",
+                        self.tests
+                    )?;
+                } else {
+                    writeln!(f, "ephyra: ABORTED, the generator panicked: {}", abort.message)?;
+                }
                 if let Some(location) = &abort.location {
                     writeln!(f, "  at {location}")?;
                 }

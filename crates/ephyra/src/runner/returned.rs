@@ -6,73 +6,30 @@
 
 use std::fmt::Debug;
 
-use {
-    super::Run,
-    crate::{
-        Gen,
-        Report,
-    },
-};
-
-/// The kind of the health warning that keeps the error in the report.
-const KIND: &str = "search_error";
-
-/// The value of a search. `(&&&Returned(value)).__ephyra_search_error()` is
-/// `Some` for an `Err`. A search may return any type, so the method comes
-/// from the first trait below that fits: the compiler tries the type with
-/// the most references first.
+/// The search's return value. Starting at `&&&Returned(value)`, method
+/// lookup drops one reference at a time until an implementation applies.
 pub struct Returned<O>(pub O);
 
-/// A `Result` whose error can be shown.
-pub trait ShownError {
-    /// The message of an `Err`.
+/// Recognize a `Result` without requiring other return types to opt in.
+pub trait SearchResult {
+    /// The message of an `Err`, with details when the error implements `Debug`.
     fn __ephyra_search_error(&self) -> Option<String>;
 }
 
-impl<T, E: Debug> ShownError for &&Returned<Result<T, E>> {
+impl<T, E: Debug> SearchResult for &&Returned<Result<T, E>> {
     fn __ephyra_search_error(&self) -> Option<String> {
         self.0.as_ref().err().map(|error| format!("the search returned an error: {error:?}"))
     }
 }
 
-/// A `Result` whose error cannot be shown.
-pub trait HiddenError {
-    /// The message of an `Err`.
-    fn __ephyra_search_error(&self) -> Option<String>;
-}
-
-impl<T, E> HiddenError for &Returned<Result<T, E>> {
+impl<T, E> SearchResult for &Returned<Result<T, E>> {
     fn __ephyra_search_error(&self) -> Option<String> {
         self.0.is_err().then(|| "the search returned an error".to_string())
     }
 }
 
-/// Any other value.
-pub trait NoError {
-    /// `None`.
-    fn __ephyra_search_error(&self) -> Option<String>;
-}
-
-impl<O> NoError for Returned<O> {
+impl<O> SearchResult for Returned<O> {
     fn __ephyra_search_error(&self) -> Option<String> {
         None
     }
-}
-
-/// Keep `error` in the report of `run`.
-pub fn record<G: Gen, P>(run: &mut Run<G, P>, error: Option<String>) {
-    if let Some(error) = error {
-        run.report.warn(KIND, error);
-    }
-}
-
-/// [`Report::assert_passed`], and then panic with the error of the search.
-#[track_caller]
-pub fn assert_passed(report: &Report) {
-    if report.passed()
-        && let Some(error) = report.health.iter().find(|warning| warning.kind == KIND)
-    {
-        panic!("ephyra: {}", error.message);
-    }
-    report.assert_passed();
 }
