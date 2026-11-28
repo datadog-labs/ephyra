@@ -2,7 +2,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/) Copyright 2026-Present Datadog, Inc.
 
 //! End-to-end tests for `ephyra test` in a temporary package.
-#![cfg(unix)]
 
 mod common;
 
@@ -18,11 +17,7 @@ use std::{
 /// `ephyra test` in `dir`, with options and cargo arguments to add.
 fn ephyra_test(dir: &Path) -> Command {
     let mut command = common::ephyra();
-    command
-        .arg("test")
-        // Shared with the check workflow, so the ephyra library builds once.
-        .args(["--target-dir", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow")])
-        .current_dir(dir);
+    command.arg("test").current_dir(dir);
     command
 }
 

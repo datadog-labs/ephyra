@@ -12,6 +12,11 @@ use std::{
 /// Keep the consumer's deliberate failures out of the caller's regression files.
 pub fn ephyra() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ephyra"));
+    // Share the build across workflows. Cargo versions that support a separate
+    // build directory keep test binaries and dylibs in different directories.
+    command
+        .env("CARGO_TARGET_DIR", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow"))
+        .env("CARGO_BUILD_BUILD_DIR", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-build"));
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("EPHYRA_") {
             command.env_remove(name);
