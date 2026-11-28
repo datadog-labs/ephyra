@@ -19,6 +19,8 @@ instrumented Cargo target directory. Saved failures (regressions) stay where
 Pass `--no-instrument` for the ordinary build, `--dir` to choose another
 artifact root, or `--` before test harness arguments.
 
+Earlier CLI versions saved failures in `<artifact root>/regressions`. The CLI leaves those files in place. If a package now uses a different directory, merge its entries into the matching JSONL files there. Keep the originals until you verify replay. To keep using a shared directory, export its absolute path as `EPHYRA_REGRESSIONS_DIR`.
+
 By default, `ephyra test`, `check`, and runs from `visualize` add `-C instrument-coverage` to Cargo's rustc flags. If neither `CARGO_ENCODED_RUSTFLAGS` nor `RUSTFLAGS` is set, Ephyra runs `cargo check` on a small package in the artifact directory to read the configured flags. If this fails or the requested targets use different flags, Ephyra warns and runs with Cargo's flags without adding instrumentation. To enable coverage in that case, add the coverage flag to the configuration that Cargo uses.
 
 `ephyra visualize` opens a local page over the artifact root (grid pages,

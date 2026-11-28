@@ -4,17 +4,13 @@
 //! `ephyra check` end to end, on a throwaway consumer package: it lists
 //! what the source index finds, runs generator and strategy checks, reports
 //! predicates that still need a generator, and fails a broken generator.
-#![cfg(unix)]
 
 mod common;
 
 use std::{
     fs,
     path::Path,
-    process::{
-        Command,
-        Output,
-    },
+    process::Output,
 };
 
 const PROPERTIES: &str = r#"
@@ -65,10 +61,8 @@ fn write_properties(root: &Path, low: u8) {
 }
 
 fn ephyra(root: &Path, args: &[&str]) -> (Option<i32>, String) {
-    let Output { status, stdout, stderr } = Command::new(env!("CARGO_BIN_EXE_ephyra"))
+    let Output { status, stdout, stderr } = common::ephyra()
         .args(args)
-        // Shared across runs, so the ephyra library builds once.
-        .args(["--target-dir", concat!(env!("CARGO_TARGET_TMPDIR"), "/check-workflow")])
         // `cargo test` sets these for this test, and a user's shell does not.
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("DYLD_FALLBACK_LIBRARY_PATH")
@@ -103,7 +97,8 @@ fn check_lists_runs_and_fails_generators_and_strategies() {
     }
     assert!(!listed.contains("== checking"), "--list builds nothing:\n{listed}");
 
-    let (code, checked) = ephyra(root, &["check", "--no-instrument", "--tests", "300"]);
+    let (code, checked) =
+        ephyra(root, &["check", "--no-instrument", "--tests", "300", "--", "--", "--nocapture"]);
     assert_eq!(code, Some(2), "checks pass, but `even` needs a generator:\n{checked}");
     assert!(checked.contains("ephyra check: 2 passed, 0 failed"), "{checked}");
     assert!(checked.contains("byte value"), "the metrics are reported:\n{checked}");
@@ -124,12 +119,15 @@ fn check_lists_runs_and_fails_generators_and_strategies() {
     assert_eq!(code, Some(1), "{unknown}");
 }
 
-/// A library is read and its checks run whatever its crate types are, and
-/// whichever comes first.
+/// The first crate type does not affect discovery. Calling into `dylib_only`
+/// also requires the loader to find that dependency when listing and running checks.
 #[test]
 fn check_runs_the_checks_of_every_library_kind() {
     let kinds = [
-        ("cdylib_first", "crate-type = [\"cdylib\", \"rlib\"]"),
+        (
+            "cdylib_first",
+            "crate-type = [\"cdylib\", \"rlib\"]\n[dependencies.dylib_only]\npath = \"../dylib_only\"",
+        ),
         ("dylib_only", "crate-type = [\"dylib\"]"),
         ("staticlib_first", "crate-type = [\"staticlib\", \"lib\"]"),
         ("macros", "proc-macro = true"),
@@ -142,13 +140,14 @@ fn check_runs_the_checks_of_every_library_kind() {
         let member = root.join("crates").join(name);
         fs::create_dir_all(member.join("src")).unwrap();
         common::write_manifest(&member, name, &format!("[lib]\n{kind}\n"));
-        fs::write(
-            member.join("src/lib.rs"),
-            "#[ephyra::generator]\nfn even(n: &u32) -> bool { n % 2 == 0 }\n\
-             #[ephyra::generator(even)]\nfn evens() -> impl ephyra::Gen<Value = u32> \
-             { ephyra::gens::pick_from(vec![0, 2, 4]) }\n",
-        )
-        .unwrap();
+        let visibility = if name == "dylib_only" { "pub " } else { "" };
+        let predicate = if name == "cdylib_first" { "dylib_only::even(n)" } else { "n % 2 == 0" };
+        let source = format!(
+            "#[ephyra::generator]\n{visibility}fn even(n: &u32) -> bool {{ {predicate} }}\n\
+             #[ephyra::generator(even)]\n{visibility}fn evens() -> impl ephyra::Gen<Value = u32> \
+             {{ ephyra::gens::pick_from(vec![0, 2, 4]) }}\n",
+        );
+        fs::write(member.join("src/lib.rs"), source).unwrap();
     }
 
     let (code, checked) = ephyra(root, &["check", "--no-instrument", "--tests", "300"]);
