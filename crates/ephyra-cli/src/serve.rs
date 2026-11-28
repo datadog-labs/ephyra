@@ -1139,7 +1139,7 @@ mod tests {
     use super::*;
 
     /// Supply the server's address if an HTTP/1.1 fixture omits `Host`.
-    fn reply(addr: SocketAddr, raw: &str) -> String {
+    fn reply(addr: SocketAddr, raw: &str) -> (String, String) {
         let raw = if raw.to_ascii_lowercase().contains("\r\nhost:") {
             raw.to_string()
         } else {
@@ -1148,15 +1148,28 @@ mod tests {
         let mut stream = TcpStream::connect(addr).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         stream.write_all(raw.as_bytes()).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
+        // A complete reply ends after Content-Length bytes, even if the socket
+        // closes with a reset instead of EOF.
+        let mut reader = BufReader::new(stream);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            let n = reader.read_line(&mut headers).unwrap_or_else(|e| panic!("{raw:?}: {e}"));
+            assert_ne!(n, 0, "incomplete headers for {raw:?}");
+        }
+        let length = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .expect("expected a finite response")
+            .parse()
+            .unwrap();
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap_or_else(|e| panic!("body for {raw:?}: {e}"));
+        (headers, String::from_utf8(body).unwrap())
     }
 
     fn request(addr: SocketAddr, raw: &str) -> (u16, String) {
-        let response = reply(addr, raw);
-        let status = response.split_whitespace().nth(1).unwrap().parse().unwrap();
-        let body = response.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+        let (headers, body) = reply(addr, raw);
+        let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, body)
     }
 
@@ -1308,29 +1321,30 @@ mod tests {
             assert_eq!(status("GET", "/", &format!("host: {host}\r\n")), 200, "{host}");
         }
         for host in [
-            format!("other.example:{port}"),
             format!("127.0.0.1.other.example:{port}"),
             format!("127.0.0.1:{other_port}"),
             "localhost".to_string(),
             String::new(),
         ] {
-            for (method, path) in [
-                ("GET", "/"),
-                ("GET", "/api/state"),
-                ("GET", "/api/run"),
-                ("GET", "/api/events"),
-                ("GET", "/grid/demo.html"),
-                ("GET", "/nowhere"),
-                ("POST", "/api/targets/clear"),
-                ("DELETE", "/"),
-            ] {
-                let status = status(method, path, &format!("Host: {host}\r\n"));
-                assert_eq!(status, 403, "{method} {path} for `{host}`");
-            }
+            assert_eq!(status("GET", "/", &format!("Host: {host}\r\n")), 403, "{host}");
         }
         assert_eq!(request(addr, "GET / HTTP/1.0\r\n\r\n").0, 403, "no host");
         let hosts = format!("Host: localhost:{port}\r\nhost: {addr}\r\n");
         assert_eq!(status("GET", "/", &hosts), 403, "duplicate Host");
+
+        let foreign = format!("Host: other.example:{port}\r\n");
+        for (method, path) in [
+            ("GET", "/"),
+            ("GET", "/api/state"),
+            ("GET", "/api/run"),
+            ("GET", "/api/events"),
+            ("GET", "/grid/demo.html"),
+            ("GET", "/nowhere"),
+            ("POST", "/api/targets/clear"),
+            ("DELETE", "/"),
+        ] {
+            assert_eq!(status(method, path, &foreign), 403, "{method} {path}");
+        }
 
         for (origin, expected) in [
             (format!("http://127.0.0.1:{port}"), 200),
@@ -1346,8 +1360,8 @@ mod tests {
         }
         let origins = format!("Origin: http://localhost:{port}\r\norigin: http://{addr}\r\n");
         assert_eq!(status("POST", "/api/targets/clear", &origins), 403, "duplicate Origin");
-        let page = reply(addr, "GET / HTTP/1.1\r\n\r\n");
-        assert!(page.contains("\r\nX-Frame-Options: DENY\r\n"), "{page}");
+        let (headers, _) = reply(addr, "GET / HTTP/1.1\r\n\r\n");
+        assert!(headers.contains("\r\nX-Frame-Options: DENY\r\n"), "{headers}");
         server.stop();
         let _ = fs::remove_dir_all(&dir);
     }
