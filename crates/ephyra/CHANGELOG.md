@@ -85,6 +85,10 @@ All notable changes to `ephyra` are documented here. The format follows
   (#146).
 - A stored regression the property now discards counts as stale, with a warning.
   It used to count as replayed and not failing.
+- A run whose last input was discarded passed with one discard over
+  `max_discard_ratio * tests` (41 under a limit of 40): the loops check the
+  limit before each input. The run now gives up whatever ended it. Found by
+  the targeted search on the pull request that added it.
 - `gens::f32()` could generate and mutate to `1.0`, outside its documented
   `[0, 1)` (#40). Fix by Yusuf Eren Bozkurt (#137).
 - `gens::f64_range` returned `hi` on every draw when `hi - lo` overflows

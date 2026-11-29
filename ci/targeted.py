@@ -74,6 +74,13 @@ def selected(files):
     return picked
 
 
+def searches(tree):
+    """Whether the class properties in `tree` read EPHYRA_CONTRACT_SEED: a base without it runs
+    its fixed seeds whatever the variable says, and cannot be compared."""
+    common = pathlib.Path(tree) / TESTS / "common" / "mod.rs"
+    return common.exists() and "EPHYRA_CONTRACT_SEED" in common.read_text()
+
+
 def run(tree, prop, env):
     """Run one property in `tree`: ("pass" | "fail" | "missing", seconds, output tail)."""
     if not (pathlib.Path(tree) / TESTS / f"{prop}.rs").exists():
@@ -116,8 +123,12 @@ def main():
                     base_tree = pathlib.Path(tempfile.mkdtemp(prefix="ephyra-base-")) / "tree"
                     subprocess.run(["git", "worktree", "add", "--detach", str(base_tree), args.base],
                                    cwd=ROOT, capture_output=True, check=True)
-                on_base, _, _ = run(base_tree, prop, env)
-                verdict = {"fail": "already there", "pass": "introduced", "missing": "undecided (new property)"}[on_base]
+                if not searches(base_tree):
+                    verdict = "undecided (the base has no search seeds)"
+                else:
+                    on_base, _, _ = run(base_tree, prop, env)
+                    verdict = {"fail": "already there", "pass": "introduced",
+                               "missing": "undecided (new property)"}[on_base]
                 if verdict == "introduced":
                     introduced.append(prop)
             results[prop] = (verdict, secs, tail)

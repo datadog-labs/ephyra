@@ -84,6 +84,18 @@ def tests_of(meta, kinds=("oracles", "regression")):
             yield kind, t
 
 
+def environment(t):
+    """An oracle's own environment, such as the search seed that catches its bug."""
+    return tuple(sorted((t.get("env") or {}).items()))
+
+
+def label(t):
+    """A test's name, with its environment when it has one: the same property under a search
+    seed is another oracle."""
+    extra = environment(t)
+    return t["name"] + (" [" + " ".join(f"{k}={v}" for k, v in extra) + "]" if extra else "")
+
+
 def selector(t):
     """The cargo test arguments that select test `t`'s binary."""
     target = t["target"]
@@ -96,12 +108,13 @@ def run_tests(tree, tests, log):
     ({name: "ok" | "FAILED" | "missing"}, build_ok)."""
     groups = {}
     for t in tests:
-        key = (tuple(selector(t)), t.get("instrumented", False))
-        groups.setdefault(key, []).append(t["name"])
+        key = (tuple(selector(t)), environment(t), t.get("instrumented", False))
+        groups.setdefault(key, []).append(t)
     results, built = {}, True
-    for (sel, instrumented), names in groups.items():
+    for (sel, extra, instrumented), group in groups.items():
+        names = [t["name"] for t in group]
         env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET_DIR),
-                   RUST_TEST_THREADS="1" if instrumented else "4")
+                   RUST_TEST_THREADS="1" if instrumented else "4", **dict(extra))
         if instrumented:
             env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " -C instrument-coverage"
         build = subprocess.run(["cargo", "test", "--quiet", "--no-run", *sel], cwd=tree, env=env,
@@ -109,16 +122,16 @@ def run_tests(tree, tests, log):
         if build.returncode != 0:
             log.write(build.stderr)
             built = False
-            for n in names:
-                results[n] = "build failed"
+            for t in group:
+                results[label(t)] = "build failed"
             continue
         # every name in one run: libtest takes several filters; --exact keeps them exact
         run = subprocess.run(["cargo", "test", *sel, "--", "--exact", *names],
                              cwd=tree, env=env, capture_output=True, text=True)
         log.write(run.stdout + run.stderr)
         seen = dict(RESULT.findall(run.stdout))
-        for n in names:
-            results[n] = seen.get(n, "missing")
+        for t in group:
+            results[label(t)] = seen.get(t["name"], "missing")
     return results, built
 
 
@@ -160,7 +173,7 @@ def main():
     if args.check:
         return finish(problems, report, args, scratch, log)
 
-    every = {t["name"]: t for m in metas for _, t in tests_of(m)}
+    every = {label(t): t for m in metas for _, t in tests_of(m)}
     # 2. Fix soundness: on the clean tree every oracle and regression test passes.
     t0 = time.time()
     clean, built = run_tests(tree, every.values(), log)
@@ -182,7 +195,7 @@ def main():
             res, built = run_tests(tree, chosen, log)
         finally:
             git_apply(tree, patch, "-R")
-        own = {t["name"] for _, t in tests_of(m, ("oracles",))}
+        own = {label(t) for _, t in tests_of(m, ("oracles",))}
         caught = sorted(n for n, r in res.items() if r == "FAILED")
         missed = sorted(n for n in own if res.get(n) != "FAILED")
         report["entries"][m["id"]] = {"results": res, "caught_by": caught, "built": built}

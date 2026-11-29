@@ -52,6 +52,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`coverage-setup-uses-run-time`](coverage-setup-uses-run-time) | | verdict-time | Bruno Volpato | Bruno Volpato (#64) |
 | [`search-loops-ignore-time-limits`](search-loops-ignore-time-limits) | | verdict-time | Bruno Volpato | Bruno Volpato (#67) |
 | [`search-error-ignored`](search-error-ignored) | | verdict-return-value | Bruno Volpato | Bruno Volpato (#83) |
+| [`last-discard-escapes-the-limit`](last-discard-escapes-the-limit) | | verdict-evidence | the targeted search, on #144 | #144 |
 | [`a-choice-runs-other-alternatives-hooks`](a-choice-runs-other-alternatives-hooks) | | shrink-support | (described in #70) | |
 | [`handled-panic-becomes-the-message`](handled-panic-becomes-the-message) | #58 | report-message | Doğaç Eldenk | |
 | [`resumed-payload-message-lost`](resumed-payload-message-lost) | #101 | report-message | David R. MacIver | |
@@ -107,7 +108,7 @@ These properties catch the injected bugs.
 | `issue` | the GitHub issue, if there is one |
 | `cause` | the root cause, in a sentence |
 | `reported_by`, `fixed_by` | credit |
-| `oracles` | the class properties that must fail with the injection: `{"target": "test:gen_contract", "name": "..."}` (`target` is `lib` or `test:<integration test>`; `package` defaults to `ephyra`; `features` is optional) |
+| `oracles` | the class properties that must fail with the injection: `{"target": "test:gen_contract", "name": "..."}` (`target` is `lib` or `test:<integration test>`; `package` defaults to `ephyra`; `features` is optional). `env` sets variables for that oracle: a bug a search found under its own seed records it, `{"EPHYRA_CONTRACT_SEED": "…", "EPHYRA_CONTRACT_SCALE": "50"}` |
 | `regression` | the narrow test pinning the reported case; it must pass on the clean tree |
 
 For a test that reads LLVM coverage counters, set `"features": "coverage"` and `"instrumented": true` in its `oracles` or `regression` entry. The runner builds that test binary with `-C instrument-coverage` and uses one test thread.
