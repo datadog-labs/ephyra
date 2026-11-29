@@ -326,50 +326,57 @@ fn shrinks_to_the_leaf<T: Recursive>(
     Ok(())
 }
 
+/// The seeds of the shrinking half: 8 by default, more in a search.
+fn seeds() -> std::ops::Range<u64> {
+    let first = common::seed(0);
+    first..first.wrapping_add(common::scaled(8)).max(first + 1)
+}
+
 type Entry = (&'static str, fn((u64, usize)) -> Result<(), String>, fn() -> Result<(), String>);
 
 const CATALOGUE: &[Entry] = &[
     (
         "Flat (max_depth 0)",
         |s| keeps_its_contract::<Flat>(|_| true, s),
-        || shrinks_to_the_leaf::<Flat>(50, 0..8),
+        || shrinks_to_the_leaf::<Flat>(50, seeds()),
     ),
     (
         "Shallow (max_depth 1)",
         |s| keeps_its_contract::<Shallow>(|_| true, s),
-        || shrinks_to_the_leaf::<Shallow>(50, 0..8),
+        || shrinks_to_the_leaf::<Shallow>(50, seeds()),
     ),
     (
         "Expr (Box, max_depth 4)",
         |s| keeps_its_contract::<Expr>(|_| true, s),
-        || shrinks_to_the_leaf::<Expr>(50, 0..8),
+        || shrinks_to_the_leaf::<Expr>(50, seeds()),
     ),
     (
         "Rose (Vec, max_depth 2)",
         |s| keeps_its_contract::<Rose>(|_| true, s),
-        || shrinks_to_the_leaf::<Rose>(50, 0..8),
+        || shrinks_to_the_leaf::<Rose>(50, seeds()),
     ),
     (
         "Chain (Option<Box>, max_depth 5)",
         |s| keeps_its_contract::<Chain>(|_| true, s),
-        || shrinks_to_the_leaf::<Chain>(50, 0..8),
+        || shrinks_to_the_leaf::<Chain>(50, seeds()),
     ),
     (
         "Mixed (all three, max_depth 3)",
         |s| keeps_its_contract::<Mixed>(|_| true, s),
-        || shrinks_to_the_leaf::<Mixed>(50, 0..8),
+        || shrinks_to_the_leaf::<Mixed>(50, seeds()),
     ),
     (
         "Even (with support, max_depth 3)",
         |s| keeps_its_contract::<Even>(all_even, s),
-        || shrinks_to_the_leaf::<Even>(50, 0..8),
+        || shrinks_to_the_leaf::<Even>(50, seeds()),
     ),
 ];
 
 #[test]
 fn every_derived_recursive_type_keeps_its_contract() {
     // 1: the contract, over types, seeds and sizes drawn by ephyra
-    let config = Config::default().seed(143).tests(300).no_regressions();
+    let config =
+        Config::default().seed(common::seed(143)).tests(common::scaled(300)).no_regressions();
     let case = (gens::int(0..CATALOGUE.len()), gens::int(0u64..=u64::MAX), gens::int(0usize..=6));
     check(&config, case, |(entry, seed, size)| {
         let (name, contract, _) = CATALOGUE[entry];
@@ -382,7 +389,7 @@ fn every_derived_recursive_type_keeps_its_contract() {
     // 2: shrinking, run after the check above, not inside it
     for (name, _, shrinks) in CATALOGUE {
         if let Err(why) = shrinks() {
-            panic!("{name}: {why}");
+            panic!("{name}: {why}{}", common::rerun());
         }
     }
 }

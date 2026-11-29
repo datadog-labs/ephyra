@@ -232,7 +232,8 @@ const CATALOGUE: &[Entry] = &[
 
 #[test]
 fn every_builtin_generator_keeps_its_contract() {
-    let config = Config::default().seed(40).tests(1500).no_regressions();
+    let config =
+        Config::default().seed(common::seed(40)).tests(common::scaled(1500)).no_regressions();
     let case = (gens::int(0..CATALOGUE.len()), gens::int(0u64..=u64::MAX), gens::int(0usize..=40));
     check(&config, case, |(entry, seed, size)| {
         let (name, contract) = CATALOGUE[entry];

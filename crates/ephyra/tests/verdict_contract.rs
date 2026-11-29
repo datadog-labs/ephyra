@@ -55,6 +55,8 @@ use ephyra::{
     loops,
 };
 
+mod common;
+
 /// Input values are `0..VALUES`; each has its own outcome.
 const VALUES: u32 = 16;
 /// Cases tried.
@@ -451,11 +453,11 @@ fn holds(case: &Case) -> Result<(), String> {
 
 #[test]
 fn a_runs_verdict_matches_what_its_inputs_did() {
-    let mut g = Source::new(63, 0);
-    for i in 0..CASES {
+    let mut g = Source::new(common::seed(63), 0);
+    for i in 0..common::scaled(CASES as u64) {
         let case = draw_case(&mut g);
         if let Err(why) = holds(&case) {
-            panic!("case {i}, {}: {why}\n{case:#?}", SHAPES[case.shape]);
+            panic!("case {i}, {}: {why}{}\n{case:#?}", SHAPES[case.shape], common::rerun());
         }
     }
 }

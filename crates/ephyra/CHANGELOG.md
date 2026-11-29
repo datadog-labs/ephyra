@@ -159,6 +159,12 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Added
 
+- The class properties take `EPHYRA_CONTRACT_SEED` and `EPHYRA_CONTRACT_SCALE`
+  for their outer loops: unset, they run the gate's fixed seeds; set, they search
+  further. `ci/targeted.py` runs the properties that guard a pull request's
+  changed files under its own seed, and tells failures it introduced from
+  failures already on the base; a labelled pull request gets an agent campaign
+  (`ci/campaign/`).
 - `#[ephyra(max_depth = N)]` on a type with `#[derive(Arbitrary)]` bounds a
   recursive type (fields `Box<Self>`, `Vec<Self>` or `Option<Box<Self>>`): at
   depth `N` a variant with a `Box<Self>` field is not chosen, a `Vec<Self>`
