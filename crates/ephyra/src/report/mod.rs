@@ -33,9 +33,8 @@ pub enum Status {
     Passed,
     /// A counterexample was found. See [`Report::failure`].
     Failed,
-    /// Too many inputs were discarded (see
-    /// [`Config::max_discard_ratio`](crate::Config::max_discard_ratio)), or
-    /// the run ended with discarded inputs and no passing test.
+    /// The search exceeded the [discard limit](crate::Config::max_discard_ratio)
+    /// or would otherwise have passed with only discarded inputs.
     GaveUp,
     /// The run exceeded [`Config::timeout_ms`](crate::Config::timeout_ms).
     TimedOut,
@@ -91,8 +90,6 @@ pub struct ShrinkStats {
     pub steps: u64,
     /// Candidates accepted.
     pub accepted: u64,
-    /// Candidates skipped because they rendered longer than the current best.
-    pub rejected_not_smaller: u64,
     /// Candidates skipped because they had been seen before.
     pub rejected_seen: u64,
     /// Whether the step or time budget stopped shrinking early.
@@ -394,8 +391,8 @@ pub struct Report {
     pub stopped_by_budget: bool,
     /// The `max_size` the run used.
     pub max_size: usize,
-    /// Wall-clock time of the whole run, not counting the setup of coverage
-    /// collection (which waits for other runs to end).
+    /// Wall-clock time of the run, excluding coverage setup and the wait for
+    /// the coverage lock.
     pub duration: Duration,
     /// Time spent generating inputs.
     pub gen_time: Duration,

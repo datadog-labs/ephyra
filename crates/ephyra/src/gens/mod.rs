@@ -206,7 +206,10 @@ pub trait GenExt: Gen + Sized {
 
     /// Keep only values for which `predicate` holds. After
     /// [`Source::filter_max_attempts`] rejections the input is
-    /// [discarded](Source::discard) with reason `filter:<label>`. Shrink and
+    /// [discarded](Source::discard) with reason `filter:<label>`. Generation
+    /// then goes on with the last rejected value, so code after the filter (a
+    /// [`map`](Self::map), [`dependent`](Self::dependent) or closure) still
+    /// runs on it; a panic there counts as the discard. Shrink and
     /// mutation candidates are filtered by the same predicate. Mutation retries
     /// a bounded number of times, then falls back to filtered generation (which
     /// can also discard).
@@ -342,28 +345,32 @@ where
             let mut source = Source::new(crate::source::mix(REGENERATE_SEED, index), 0);
             index += 1;
             let b2 = (self.f)(&a2).generate(&mut source);
+            // A filter in `f(a2)` that ran out of attempts marks the source and
+            // returns a value that fails it: not in the joint support (#44).
+            if source.discarded().is_some() {
+                return ControlFlow::Continue(());
+            }
             visitor((a2, b2))
         })?;
         (self.f)(a).shrink(b, &mut |b2| visitor((a.clone(), b2)))
     }
 
-    /// Mutate the second value under its generator, or the first value with
-    /// the second regenerated from the new generator, chosen by a coin flip.
-    fn mutate(&self, (a, b): &Self::Value, g: &mut Source) -> Self::Value {
-        if g.bool() {
-            (a.clone(), (self.f)(a).mutate(b, g))
-        } else {
-            let a2 = self.outer.mutate(a, g);
-            let b2 = (self.f)(&a2).generate(g);
-            (a2, b2)
-        }
+    /// Mutate the first value and generate the second afresh from the new
+    /// first value's generator. The second value is never mutated in place:
+    /// that is valid only if it came from `f(a)` for this very `a` and `f` is
+    /// pure, and a fresh one always is.
+    fn mutate(&self, (a, _): &Self::Value, g: &mut Source) -> Self::Value {
+        let a2 = self.outer.mutate(a, g);
+        let b2 = (self.f)(&a2).generate(g);
+        (a2, b2)
     }
 }
 
 /// A pair whose second value is drawn from a generator chosen by the first:
 /// `f(&a)` returns the generator for `b`. Both values are kept, so the pair
-/// shrinks and mutates within the joint support: `b` under `f(&a)`, and `a`
-/// under `outer` with `b` regenerated from `f(&a')`. This is how generation
+/// stays within the joint support: it shrinks `b` under `f(&a)`, and `a` under
+/// `outer` with `b` regenerated from `f(&a')`; it mutates `a` and regenerates
+/// `b`. This is how generation
 /// depends on computation without losing the hooks that
 /// [`and_then`](GenExt::and_then) drops.
 ///
@@ -632,6 +639,16 @@ mod tests {
             },
         },
     };
+
+    #[test]
+    fn dependent_drops_a_shrink_candidate_whose_regeneration_discarded() {
+        // #44: the filter in f(0) cannot hold at size 0, so (0, b) is not a pair
+        // the generator can make; it used to be a candidate.
+        let pairs = dependent(gens::int(0u16..=1), |&a| {
+            gens::int(0u16..=1000).filter("one value", move |b| *b == a + 500)
+        });
+        assert_eq!(pairs.shrink_candidates(&(1, 501)), Vec::<(u16, u16)>::new());
+    }
 
     #[test]
     fn lazy_shrinker_stops_when_the_visitor_breaks() {

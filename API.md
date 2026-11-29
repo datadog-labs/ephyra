@@ -36,7 +36,7 @@ Constructors in `gens`:
 | `vec(elem)`, then `.len(range)` | One element generator. |
 | `option(g)`, `result(ok, err)` | |
 | `constant(v)`, `pick_from(vec![..])` | |
-| `one_of(vec![g.boxed(), ..])`, `frequency(vec![(w, g.boxed()), ..])` | Call `.boxed()` on the result for a `BoxGen`. |
+| `one_of(vec![g.boxed(), ..])`, `frequency(vec![(w, g.boxed()), ..])` | Call `.boxed()` on the result for a `BoxGen`. Combinators, like `map`: no shrinker, and mutation generates afresh (a value does not say which alternative made it). For alternatives that shrink, use an enum with `#[derive(Arbitrary)]` or `dependent` over an index. |
 | `recursive(depth, leaf, \|inner\| ..)` | A bounded recursive type. |
 | `sized(\|size\| gen)` | Has no shrinker. |
 | `dependent(outer, \|a\| inner)` | Returns `(A, B)`. |
@@ -56,7 +56,7 @@ Combinators (`GenExt`):
 | `.and_then(f)` | No | Rarely; prefer `dependent` |
 | `.iso(forward, back)` | Yes, through a bijection | Newtypes and wrappers |
 | `.dependent(\|a\| gen_b)` | Yes; returns `(A, B)` | A query over a schema, an index into a length |
-| `.filter("why", pred)` | Filters candidates and mutants too; discards after 100 misses | Rare exclusions; construct valid values instead |
+| `.filter("why", pred)` | Filters candidates and mutants too; discards after 100 misses (a panic in code that then gets the rejected value counts as the discard) | Rare exclusions; construct valid values instead |
 | `.with_shrink(f)` | Adds candidates, tried first | A shrinker on the final type |
 | `.with_mutate(f)` | Replaces the mutator | A custom mutator |
 | `.collect::<C>()` | Yes | `Vec<(K, V)>` into a map |
@@ -104,14 +104,16 @@ generator and its support predicate with `#[ephyra::generator(pred, metrics
 
 ## Properties
 
-A property takes the generated value and returns `()`, `bool`,
-`Result<_, E: Debug>` or `TestResult`. A panic anywhere in it, including in
-the code under test, is a failure, with its message and location.
+A property takes the generated value and returns `()`, `bool`, `TestResult`
+or a `Result<_, E: Debug>` of one of these: `Err` is a failure, and `Ok` takes
+the verdict of its value (`Ok(false)` fails). Map an `Ok` value that is no
+verdict to `()`. A panic anywhere in it, including in the code under test, is
+a failure, with its message and location.
 
 - Prefer `()` with `assert!` and `assert_eq!` (which prints both values).
-- Skip inputs that don't apply with `ephyra::assume!(cond)`; too many
-  discards end the run with `GaveUp`, and a run that ends with discards and
-  no passing test is reported as `GaveUp` too.
+- Use `ephyra::assume!(cond)` to skip inputs that do not apply. The run
+  reports `GaveUp` if it exceeds the discard limit or would otherwise pass
+  with only discarded inputs.
 - Shrinking keeps "the same failure": the same kind and, for a panic, the
   same file and line. Give each check its own `assert!` line so shrinking
   never drifts from one bug to another. An `Err` or `TestResult::fail` from
@@ -121,7 +123,9 @@ the code under test, is a failure, with its message and location.
   inputs has a property.
 - Not caught: stack overflow, `abort`, segmentation faults, infinite loops,
   out-of-memory. Run code that can do these in a child process with a
-  timeout. `Config::timeout_ms` limits the whole run, not one test.
+  timeout. `Config::timeout_ms` limits the whole run, not one test. Panics
+  in an input's own `Debug`, `Clone` or `Drop` and in a sink are not caught
+  either.
 
 ## Running
 
@@ -218,6 +222,8 @@ Health warnings worth acting on (`report.health[i].kind`):
 |---|---|
 | `flaky` | The failure didn't reproduce on a rerun, so it wasn't shrunk: look for state, time or threads |
 | `shrink_budget` | Shrinking stopped early; raise `config.shrink.max_steps` |
+| `shrinker_panicked` | The shrinker panicked, so a smaller counterexample may exist; `check_shrinker` finds the panic |
+| `signature_panicked`, `mutator_panicked` | `Config::signature`, or the mutator during localization, panicked; the report goes on without it |
 | `cover` | A `cover(cond, label)` share was below 5% |
 | `coverage_plateau` | Coverage stopped growing: the generator is too narrow |
 | `slow_generation` | Generation dominates the time |
