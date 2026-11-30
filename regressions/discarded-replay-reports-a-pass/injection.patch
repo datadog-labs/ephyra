@@ -1,0 +1,42 @@
+diff --git a/crates/ephyra/src/runner/remember.rs b/crates/ephyra/src/runner/remember.rs
+--- a/crates/ephyra/src/runner/remember.rs
++++ b/crates/ephyra/src/runner/remember.rs
+@@ -105,21 +105,8 @@
+         if let Some(point) = self.config.replay {
+             let origin = crate::report::Origin::Replay;
+             let failed = match self.generate(point, origin) {
+-                Ok(input) => {
+-                    let (tested, failure) = self.test_input(&input, false);
+-                    if tested.discarded() {
+-                        self.report.warn(
+-                            "replay_discarded",
+-                            format!("the property discarded replay point {point}"),
+-                        );
+-                    }
+-                    failure
+-                },
++                Ok(input) => self.test_input(&input, false).1,
+                 Err(Skipped::Discarded(reason, generate)) => {
+-                    self.report.warn(
+-                        "replay_discarded",
+-                        format!("the generator discarded replay point {point}: {reason}"),
+-                    );
+                     self.observe_generation_discard(point, origin, &reason, generate);
+                     None
+                 },
+diff --git a/crates/ephyra/src/report/render.rs b/crates/ephyra/src/report/render.rs
+--- a/crates/ephyra/src/report/render.rs
++++ b/crates/ephyra/src/report/render.rs
+@@ -136,11 +136,7 @@
+                 f,
+                 "  replay point {} {}",
+                 replay.point,
+-                if replay.reproduced {
+-                    "reproduced the failure"
+-                } else {
+-                    "did not reproduce the failure"
+-                }
++                if replay.reproduced { "reproduced the failure" } else { "passed" }
+             )?;
+         }
+         if self.regressions.replayed > 0 {

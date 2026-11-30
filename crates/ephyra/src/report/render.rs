@@ -136,7 +136,11 @@ impl fmt::Display for Report {
                 f,
                 "  replay point {} {}",
                 replay.point,
-                if replay.reproduced { "reproduced the failure" } else { "passed" }
+                if replay.reproduced {
+                    "reproduced the failure"
+                } else {
+                    "did not reproduce the failure"
+                }
             )?;
         }
         if self.regressions.replayed > 0 {

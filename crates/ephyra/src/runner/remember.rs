@@ -105,8 +105,21 @@ where
         if let Some(point) = self.config.replay {
             let origin = crate::report::Origin::Replay;
             let failed = match self.generate(point, origin) {
-                Ok(input) => self.test_input(&input, false).1,
+                Ok(input) => {
+                    let (tested, failure) = self.test_input(&input, false);
+                    if tested.discarded() {
+                        self.report.warn(
+                            "replay_discarded",
+                            format!("the property discarded replay point {point}"),
+                        );
+                    }
+                    failure
+                },
                 Err(Skipped::Discarded(reason, generate)) => {
+                    self.report.warn(
+                        "replay_discarded",
+                        format!("the generator discarded replay point {point}: {reason}"),
+                    );
                     self.observe_generation_discard(point, origin, &reason, generate);
                     None
                 },

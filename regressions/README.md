@@ -53,6 +53,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`max-depth-option-at-depth-zero`](max-depth-option-at-depth-zero) | | generator-domain | (injected, #143) | never shipped |
 | [`max-depth-children-not-candidates`](max-depth-children-not-candidates) | | shrink-progress | (injected, #143) | never shipped |
 | [`replay-of-a-generator-panic-passes`](replay-of-a-generator-panic-passes) | #97 | report-replay | David R. MacIver | |
+| [`discarded-replay-reports-a-pass`](discarded-replay-reports-a-pass) | | report-replay | Vincent Koc | Vincent Koc |
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
@@ -66,7 +67,7 @@ Five properties catch them all:
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
   catches the verdict bugs (the next five).
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
-  report bugs (the next seven).
+  report bugs, including discarded replay points.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs)
   catches the `max_depth` bugs (the last three). They never shipped: they are bugs an
   implementation of `max_depth` could plausibly have, injected to show the property guards it.

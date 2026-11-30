@@ -38,6 +38,8 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Fixed
 
+- An explicit replay reports when the generator or property discarded the input.
+  Previously the report said the replay passed in both cases.
 - `gens::f32()` could generate and mutate to `1.0`, outside its documented
   `[0, 1)` (#40). Fix by Yusuf Eren Bozkurt (#137).
 - `gens::f64_range` returned `hi` on every draw when `hi - lo` overflows

@@ -1,0 +1,22 @@
+{
+ "id": "discarded-replay-reports-a-pass",
+ "title": "An explicit replay reports a pass when its input was discarded",
+ "class": "report-replay",
+ "symptom": "wrong-result",
+ "issue": null,
+ "cause": "the report rendered every unreproduced replay as a pass, including inputs rejected by the generator or property",
+ "reported_by": "Vincent Koc (@vincentkoc)",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "target": "test:report_contract",
+   "name": "what_a_failing_report_says_is_true"
+  }
+ ],
+ "regression": [
+  {
+   "target": "lib",
+   "name": "runner::tests::a_discarded_replay_does_not_report_a_pass"
+  }
+ ]
+}
