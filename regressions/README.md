@@ -49,6 +49,9 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`handled-panic-becomes-the-message`](handled-panic-becomes-the-message) | #58 | report-message | Doğaç Eldenk | |
 | [`resumed-payload-message-lost`](resumed-payload-message-lost) | #101 | report-message | David R. MacIver | |
 | [`two-panics-on-a-line-are-one-failure`](two-panics-on-a-line-are-one-failure) | #100 | report-failure-kept | David R. MacIver | |
+| [`max-depth-fresh-value-at-the-top`](max-depth-fresh-value-at-the-top) | | generator-domain | (injected, #143) | never shipped |
+| [`max-depth-option-at-depth-zero`](max-depth-option-at-depth-zero) | | generator-domain | (injected, #143) | never shipped |
+| [`max-depth-children-not-candidates`](max-depth-children-not-candidates) | | shrink-progress | (injected, #143) | never shipped |
 | [`replay-of-a-generator-panic-passes`](replay-of-a-generator-panic-passes) | #97 | report-replay | David R. MacIver | |
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
@@ -65,7 +68,8 @@ These properties catch the injected bugs.
   catches the verdict bugs (the next five).
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
   report bugs.
-- [`coverage_runs_do_not_count_the_same_time_twice`](../crates/ephyra/src/runner/tests.rs) checks that serialized coverage runs fit within the elapsed wall time.
+- [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
+- [`coverage_runs_do_not_count_the_same_time_twice`](../crates/ephyra/src/runner/tests.rs) checks that the combined duration reported by queued runs does not exceed the elapsed time since the coverage lock was released.
 
 ## An entry
 
