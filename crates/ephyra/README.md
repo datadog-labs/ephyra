@@ -54,10 +54,12 @@ minute, and their correctness is a property the library checks for you.
   `check_mutator` checks mutants; `check_generator` checks the support
   itself. They run through `check`, so they shrink and replay like any
   other property.
-- **Everything is reproducible.** A failure is `seed:iteration`;
-  `EPHYRA_REPLAY` regenerates it without searching. Failures are
-  remembered in a regressions file that is replayed first next time and
-  flags entries whose generator has changed.
+- **Replay a failure.** For a generated input, `EPHYRA_REPLAY=seed:iteration`
+  tries the original input before the search. Keep the generator and its
+  settings the same. Later runs try saved points first and flag entries
+  whose generated inputs have changed. For a failure found by mutation,
+  the report gives the seed for the whole search. Keep the shrunk value
+  for a regression test.
 - **Everything is configurable and machine-readable.** Every setting is a
   `Config` field, a `EPHYRA_*` variable, or a JSON file, and `Report`
   is JSON as well as text.
@@ -247,12 +249,12 @@ report.assert_passed();
 
 Each new signature is shrunk while keeping its signature (a candidate that
 fails some other way is rejected), localized when it is the first and
-coverage is on, and remembered in the regressions file, so every one of
-them replays next time. Later failures with a signature already seen are
+coverage is on, and saved if regression saving is enabled and the failure
+has a replay point. Later failures with a signature already seen are
 only counted. The report keeps `failure` as the first one and lists all of
 them in `failures` (the JSON field of the same name); the text report adds
 a short block per further failure with its signature, counterexample,
-count and `EPHYRA_REPLAY` point.
+count and reproduction instructions.
 
 A loop written by hand collects failures the same way:
 `test` keeps the first failure of each new signature and the next
