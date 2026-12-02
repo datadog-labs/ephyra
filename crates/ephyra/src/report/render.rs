@@ -138,8 +138,10 @@ impl fmt::Display for Report {
                 replay.point,
                 if replay.reproduced {
                     "reproduced the failure"
+                } else if replay.discarded {
+                    "was discarded, so nothing was tested"
                 } else {
-                    "did not reproduce the failure"
+                    "passed"
                 }
             )?;
         }

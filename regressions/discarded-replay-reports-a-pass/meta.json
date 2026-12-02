@@ -4,9 +4,9 @@
  "class": "report-replay",
  "symptom": "wrong-result",
  "issue": null,
- "cause": "the report rendered every unreproduced replay as a pass, including inputs rejected by the generator or property",
+ "cause": "the report rendered every unreproduced replay as a pass, and the run passed, including inputs rejected by the generator or property",
  "reported_by": "Vincent Koc (@vincentkoc)",
- "fixed_by": "this pull request",
+ "fixed_by": "Vincent Koc (@vincentkoc), #146",
  "oracles": [
   {
    "target": "test:report_contract",
@@ -17,6 +17,10 @@
   {
    "target": "lib",
    "name": "runner::tests::a_discarded_replay_does_not_report_a_pass"
+  },
+  {
+   "target": "lib",
+   "name": "runner::tests::a_replay_the_property_discards_does_not_report_a_pass"
   }
  ]
 }
