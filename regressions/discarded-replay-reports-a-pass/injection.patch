@@ -1,0 +1,29 @@
+diff --git a/crates/ephyra/src/runner/remember.rs b/crates/ephyra/src/runner/remember.rs
+--- a/crates/ephyra/src/runner/remember.rs
++++ b/crates/ephyra/src/runner/remember.rs
+@@ -105,23 +105,10 @@ where
+         if let Some(point) = self.config.replay {
+             let origin = crate::report::Origin::Replay;
+             let (failed, discarded) = match self.generate(point, origin) {
+-                Ok(input) => {
+-                    let (_, failure, discard) = self.test_input(&input, false);
+-                    if let Some(reason) = &discard {
+-                        self.report.warn(
+-                            "replay_discarded",
+-                            format!("the property discarded replay point {point}: {reason}"),
+-                        );
+-                    }
+-                    (failure, discard.is_some())
+-                },
++                Ok(input) => (self.test_input(&input, false).1, false),
+                 Err(Skipped::Discarded(reason, generate)) => {
+-                    self.report.warn(
+-                        "replay_discarded",
+-                        format!("the generator discarded replay point {point}: {reason}"),
+-                    );
+                     self.observe_generation_discard(point, origin, &reason, generate);
+-                    (None, true)
++                    (None, false)
+                 },
+                 // The generator panicked at the point: that is what the point reproduces,
+                 // as a run that reached it would have aborted. It used to count as a pass,

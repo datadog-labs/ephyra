@@ -13,7 +13,8 @@
 //!   non-ASCII letters may share a file but never share entries.
 //! - **End to end** (`check`): a failure saved by one run is replayed by the next run of the
 //!   same property, not skipped as stale, for every kind of input. A run under another
-//!   name replays nothing.
+//!   name replays nothing. A run whose property now discards the input counts it as stale:
+//!   a discarded input did not test the failure.
 //!
 //! See CONTRIBUTING.md, "Bugs: a property for the class, and a regression entry".
 #![cfg(feature = "json")]
@@ -162,7 +163,8 @@ fn a_saved_failure_is_replayed_for_its_own_property_only() {
 }
 
 /// Run 1 of a property over `generator` that fails on every input saves the failure;
-/// run 2 replays it (not stale); a run under a name sharing the file replays nothing.
+/// run 2 replays it (not stale); a run under a name sharing the file replays nothing; a
+/// run whose property discards every input counts the stored one as stale.
 fn replays<T: Clone + Debug + 'static>(generator: BoxGen<T>, seed: u64) -> Result<(), String> {
     let dir = scratch("e2e");
     let config = |name: &str| {
@@ -173,11 +175,14 @@ fn replays<T: Clone + Debug + 'static>(generator: BoxGen<T>, seed: u64) -> Resul
         Err(format!("run 1 did not save its failure: {:?}", first.regressions))
     } else {
         let again = check(&config("props::fails"), generator.clone(), |_| false);
-        let other = check(&config("props_fails"), generator, |_| true);
+        let other = check(&config("props_fails"), generator.clone(), |_| true);
+        let discards = check(&config("props::fails"), generator, |_| TestResult::discard("now"));
         if (again.regressions.replayed, again.regressions.stale) != (1, 0) {
             Err(format!("run 2 replayed {:?}", again.regressions))
         } else if (other.regressions.replayed, other.regressions.stale) != (0, 0) {
             Err(format!("another property sharing the file replayed {:?}", other.regressions))
+        } else if (discards.regressions.replayed, discards.regressions.stale) != (1, 1) {
+            Err(format!("a discarded stored input was replayed as {:?}", discards.regressions))
         } else {
             Ok(())
         }

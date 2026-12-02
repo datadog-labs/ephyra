@@ -472,7 +472,7 @@ where
     /// does so right after `test` reports a failure with
     /// [`failure`](Self::failure) set.
     pub fn test(&mut self, input: &Input<G::Value>) -> Tested {
-        let (tested, found) = self.test_input(input, true);
+        let (tested, found, _) = self.test_input(input, true);
         if let Some(found) = found {
             self.failed += 1;
             self.note_failure(found);
@@ -482,12 +482,12 @@ where
 
     /// Test `input`, counting passes and discards when `record`. Returns
     /// the failure alongside the verdict for callers that keep failures
-    /// themselves.
+    /// themselves, and the reason of a discard that was not recorded.
     pub(super) fn test_input(
         &mut self,
         input: &Input<G::Value>,
         record: bool,
-    ) -> (Tested, Option<Found<G::Value>>) {
+    ) -> (Tested, Option<Found<G::Value>>, Option<String>) {
         self.generated += 1;
         let hash = debug_hash(&input.value);
         self.note_distinct(hash);
@@ -516,18 +516,26 @@ where
                         provenance,
                     );
                 }
-                (Tested { verdict: Verdict::Passed, novelty, score, elapsed }, None)
+                (Tested { verdict: Verdict::Passed, novelty, score, elapsed }, None, None)
             },
             Ok(Outcome::Discard(reason)) => {
-                if record {
+                let unrecorded = if record {
                     self.record_discard(reason);
-                }
-                (Tested { verdict: Verdict::Discarded, novelty, score: None, elapsed }, None)
+                    None
+                } else {
+                    Some(reason)
+                };
+                let tested = Tested { verdict: Verdict::Discarded, novelty, score: None, elapsed };
+                (tested, None, unrecorded)
             },
             result => {
                 let signature = signature.expect("failures have a signature");
                 let found = Found { input: input.clone(), result, signature };
-                (Tested { verdict: Verdict::Failed, novelty, score: None, elapsed }, Some(found))
+                (
+                    Tested { verdict: Verdict::Failed, novelty, score: None, elapsed },
+                    Some(found),
+                    None,
+                )
             },
         }
     }

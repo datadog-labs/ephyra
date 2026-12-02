@@ -374,10 +374,12 @@ where
         } else if self.pending.is_some() {
             self.fail();
         }
-        // Whatever ended the search, discards alone are not a pass.
+        // Whatever ended the search, discards alone are not a pass, and neither is a
+        // discarded replay point when nothing else was tested.
+        let replay_discarded = self.report.replay.as_ref().is_some_and(|r| r.discarded);
         if self.report.status == Status::Passed
             && self.report.tests == 0
-            && self.report.discarded > 0
+            && (self.report.discarded > 0 || replay_discarded)
         {
             self.report.status = Status::GaveUp;
         }
