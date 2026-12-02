@@ -1,0 +1,21 @@
+diff --git a/crates/ephyra/src/runner/remember.rs b/crates/ephyra/src/runner/remember.rs
+--- a/crates/ephyra/src/runner/remember.rs
++++ b/crates/ephyra/src/runner/remember.rs
+@@ -177,17 +177,6 @@ where
+                 input.value = value;
+                 let at = input.at("regression", self.report.seed);
+                 let ran = self.run_property(input.value.clone(), at);
+-                if let Ok(crate::Outcome::Discard(reason)) = &ran.result {
+-                    self.report.regressions.stale += 1;
+-                    self.report.warn(
+-                        "regressions",
+-                        format!(
+-                            "the property discarded stored input {point}: {reason}; \
+-                             it no longer tests the failure"
+-                        ),
+-                    );
+-                    continue;
+-                }
+                 if let Some(signature) = ran.signature {
+                     self.note_failure(Found { input, result: ran.result, signature });
+                     if !self.carry_on() {

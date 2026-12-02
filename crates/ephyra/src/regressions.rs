@@ -9,11 +9,12 @@
 //! time). The next run of the same property regenerates every stored input
 //! before random testing. If the rendering varies between draws, the runner
 //! can match whole hash collection entries in a different order. It reports
-//! unmatched inputs as stale. Commit the directory to share saved failures.
+//! unmatched or discarded inputs as stale. Commit the directory to share
+//! saved failures.
 //!
-//! The comparison uses only the saved text. If a new ordering does not
-//! reproduce the failure, the runner warns that order may matter. Changes
-//! beyond the saved text's truncation point can go undetected.
+//! The comparison uses only the saved text. If a reordered input passes,
+//! the runner warns that order may matter. Changes beyond the saved text's
+//! truncation point can go undetected.
 //!
 //! Requires the default `json` feature.
 

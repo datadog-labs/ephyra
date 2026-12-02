@@ -89,22 +89,37 @@ where
     pub fn remembered(&mut self) -> bool {
         if let Some(point) = self.config.replay {
             let origin = crate::report::Origin::Replay;
-            let failed = match self.generate(point, origin) {
-                Ok(input) => self.test_input(&input, false).1,
+            let (failed, discarded) = match self.generate(point, origin) {
+                Ok(input) => {
+                    let (_, failure, discard) = self.test_input(&input, false);
+                    if let Some(reason) = &discard {
+                        self.report.warn(
+                            "replay_discarded",
+                            format!("the property discarded replay point {point}: {reason}"),
+                        );
+                    }
+                    (failure, discard.is_some())
+                },
                 Err(Skipped::Discarded(reason, generate)) => {
+                    self.report.warn(
+                        "replay_discarded",
+                        format!("the generator discarded replay point {point}: {reason}"),
+                    );
                     self.observe_generation_discard(point, origin, &reason, generate);
-                    None
+                    (None, true)
                 },
                 // The generator panicked at the point: that is what the point reproduces,
                 // as a run that reached it would have aborted. It used to count as a pass,
                 // and the search went on (#97).
                 Err(Skipped::Panicked(info)) => {
                     self.abort(info, point.iteration);
-                    self.report.replay = Some(ReplayOutcome { point, reproduced: true });
+                    self.report.replay =
+                        Some(ReplayOutcome { point, reproduced: true, discarded: false });
                     return true;
                 },
             };
-            self.report.replay = Some(ReplayOutcome { point, reproduced: failed.is_some() });
+            self.report.replay =
+                Some(ReplayOutcome { point, reproduced: failed.is_some(), discarded });
             if let Some(found) = failed {
                 self.note_failure(found);
                 return true;
@@ -148,6 +163,17 @@ where
                 input.value = value;
                 let at = input.at("regression", self.report.seed);
                 let ran = self.run_property(input.value.clone(), at);
+                if let Ok(crate::Outcome::Discard(reason)) = &ran.result {
+                    self.report.regressions.stale += 1;
+                    self.report.warn(
+                        "regressions",
+                        format!(
+                            "the property discarded stored input {point}: {reason}; \
+                             it no longer tests the failure"
+                        ),
+                    );
+                    continue;
+                }
                 if let Some(signature) = ran.signature {
                     self.note_failure(Found { input, result: ran.result, signature });
                     if !self.carry_on() {
