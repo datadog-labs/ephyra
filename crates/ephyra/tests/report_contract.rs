@@ -38,6 +38,7 @@ use ephyra::{
     Report,
     Source,
     Status,
+    TestResult,
     check,
     check_mutator,
     check_shrinker,
@@ -208,6 +209,19 @@ fn report_is_true(case: &Case) -> Result<(), String> {
                     "replaying {}:{} gave {:?} on {again:?}, not the failure on {original}",
                     point.seed, point.iteration, replayed.status
                 ));
+            }
+            // Replay the same point after the generator or property starts rejecting its inputs.
+            for reject_in_generator in [false, true] {
+                let generator =
+                    gens::constant(original).filter("excluded", move |_| !reject_in_generator);
+                let config = config(case).tests(0).replay(point);
+                let replay = check(&config, generator, |_| TestResult::discard("excluded"));
+                let discarded = replay.health.iter().any(|w| w.kind == "replay_discarded");
+                if !discarded
+                    || replay.to_string().contains(&format!("replay point {point} passed"))
+                {
+                    return Err(format!("replay claimed a discarded input passed: {replay}"));
+                }
             }
             // 4: a report that came from a replay names the seed that reproduces it
             let from_replay = run(case, &config(case).replay(point));
