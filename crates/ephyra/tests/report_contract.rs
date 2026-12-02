@@ -16,9 +16,11 @@
 //! 3. replaying the reported point gives the same verdict and the same input, whatever the
 //!    run's own seed (the point is the input: a run that only finds it again by searching
 //!    from the same seed proves nothing);
-//! 4. rerunning the whole search with the reported seed finds the same input, also when
+//! 4. replaying the point after the generator or the property starts discarding its input
+//!    says the input was discarded, and the run does not pass on it;
+//! 5. rerunning the whole search with the reported seed finds the same input, also when
 //!    the report came from a replay;
-//! 5. the checkers of hooks (`check_shrinker`, `check_mutator`) report counterexamples
+//! 6. the checkers of hooks (`check_shrinker`, `check_mutator`) report counterexamples
 //!    inside the support they were given.
 //!
 //! No `check` runs inside a property (it deadlocks instrumented builds, #61): the cases
@@ -210,20 +212,25 @@ fn report_is_true(case: &Case) -> Result<(), String> {
                     point.seed, point.iteration, replayed.status
                 ));
             }
-            // Replay the same point after the generator or property starts rejecting its inputs.
+            // 4: replaying the point after the generator or the property starts rejecting
+            // its input says it was discarded, and the run does not pass on it
             for reject_in_generator in [false, true] {
                 let generator =
                     gens::constant(original).filter("excluded", move |_| !reject_in_generator);
                 let config = config(case).tests(0).replay(point);
                 let replay = check(&config, generator, |_| TestResult::discard("excluded"));
-                let discarded = replay.health.iter().any(|w| w.kind == "replay_discarded");
-                if !discarded
-                    || replay.to_string().contains(&format!("replay point {point} passed"))
+                let warned = replay.health.iter().any(|w| w.kind == "replay_discarded");
+                let recorded = replay.replay.as_ref().is_some_and(|r| r.discarded);
+                let text = replay.to_string();
+                if !warned
+                    || !recorded
+                    || replay.status == Status::Passed
+                    || text.contains(&format!("replay point {point} passed"))
                 {
                     return Err(format!("replay claimed a discarded input passed: {replay}"));
                 }
             }
-            // 4: a report that came from a replay names the seed that reproduces it
+            // 5: a report that came from a replay names the seed that reproduces it
             let from_replay = run(case, &config(case).replay(point));
             let rerun = run(case, &config(case).seed(from_replay.seed));
             let rerun_original = rerun.failure.as_ref().map(|f| value(&f.original.debug));
@@ -252,7 +259,7 @@ fn report_is_true(case: &Case) -> Result<(), String> {
     }
 }
 
-/// Clause 5: a checker given a hook that leaves the support reports a counterexample inside
+/// Clause 6: a checker given a hook that leaves the support reports a counterexample inside
 /// it. `escape` is the value the hook offers, inside or outside `lo..=hi`.
 fn checkers_report_inside_the_support(g: &mut Source) -> Result<(), String> {
     let lo = g.int(0i32..=50);

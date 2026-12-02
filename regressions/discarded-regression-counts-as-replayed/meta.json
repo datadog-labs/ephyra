@@ -1,0 +1,22 @@
+{
+ "id": "discarded-regression-counts-as-replayed",
+ "title": "A stored regression the property now discards counts as replayed and not failing",
+ "class": "replay-fidelity",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "the regressions replay checked only whether the property failed, so a discard read as a replay that did not fail",
+ "reported_by": "code review of #146",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "target": "test:replay_contract",
+   "name": "a_saved_failure_is_replayed_for_its_own_property_only"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:regressions",
+   "name": "a_stored_input_the_property_now_discards_is_stale"
+  }
+ ]
+}

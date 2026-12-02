@@ -38,8 +38,13 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Fixed
 
-- An explicit replay reports when the generator or property discarded the input.
-  Previously the report said the replay passed in both cases.
+- An explicit replay reports when the generator or property discarded the input
+  (`replay point .. was discarded`, `report.replay.discarded`, a `replay_discarded`
+  health warning), and a run that tested nothing else gives up instead of passing.
+  Previously the report said the replay passed and the run passed. By Vincent Koc
+  (#146).
+- A stored regression the property now discards counts as stale, with a warning.
+  It used to count as replayed and not failing.
 - `gens::f32()` could generate and mutate to `1.0`, outside its documented
   `[0, 1)` (#40). Fix by Yusuf Eren Bozkurt (#137).
 - `gens::f64_range` returned `hi` on every draw when `hi - lo` overflows
