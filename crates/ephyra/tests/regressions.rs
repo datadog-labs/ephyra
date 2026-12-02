@@ -27,6 +27,7 @@ use ephyra::{
     Run,
     Source,
     Status,
+    TestResult,
     check,
     gens,
     loops,
@@ -89,6 +90,16 @@ fn a_hash_collection_of_other_items_is_still_stale() {
     let other = check(&cfg(dir.path(), "set"), items(11..31), |_| true);
     assert_eq!((other.regressions.replayed, other.regressions.stale), (1, 1), "{other}");
     assert!(other.health.iter().any(|w| w.message.contains("no longer matches")), "{other}");
+}
+
+#[test]
+fn a_stored_input_the_property_now_discards_is_stale() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(check(&cfg(dir.path(), "gone"), gens::int(0u8..=9), |_| false).regressions.saved);
+    let again =
+        check(&cfg(dir.path(), "gone").tests(0), gens::int(0u8..=9), |_| TestResult::discard("x"));
+    assert_eq!((again.regressions.replayed, again.regressions.stale), (1, 1), "{again}");
+    assert!(again.health.iter().any(|w| w.message.contains("discarded stored input")), "{again}");
 }
 
 #[test]

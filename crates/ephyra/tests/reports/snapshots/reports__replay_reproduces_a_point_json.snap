@@ -73,7 +73,8 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
       "seed": 24301,
       "iteration": 8
     },
-    "reproduced": true
+    "reproduced": true,
+    "discarded": false
   },
   "regressions": {
     "file": null,

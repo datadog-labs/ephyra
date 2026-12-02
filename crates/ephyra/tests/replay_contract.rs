@@ -10,9 +10,9 @@
 //!   unmutated inputs. After a file loses its final newline or gains a non-UTF-8 line,
 //!   `load(name)` still returns the entries saved under `name` in order. Names that
 //!   differ only in punctuation or in non-ASCII letters can share a file.
-//! - **End to end** (`check`): a failure saved by one run is replayed by the next run of the
-//!   same property under a different seed, whether the input was drawn or mutated.
-//!   A run under another name replays nothing.
+//! - In the **end-to-end test**, `check` replays a saved failure under a different seed,
+//!   whether the input was drawn or mutated. A run under another name replays nothing.
+//!   If the property now discards the saved input, the runner counts it as stale.
 //!
 //! See CONTRIBUTING.md, "Bugs: a property for the class, and a regression entry".
 #![cfg(feature = "json")]
@@ -162,7 +162,8 @@ fn a_saved_failure_is_replayed_for_its_own_property_only() {
 }
 
 /// Run 1 of a property over `generator` that fails on every input saves the failure;
-/// run 2 replays it (not stale); a run under a name sharing the file replays nothing.
+/// run 2 replays it (not stale); a run under a name sharing the file replays nothing; a
+/// run whose property discards every input counts the stored one as stale.
 fn replays<T: Clone + Debug + 'static>(generator: BoxGen<T>, seed: u64) -> Result<(), String> {
     replays_failure(generator, seed, |_| false)
 }
@@ -182,13 +183,16 @@ fn replays_failure<T: Clone + Debug + 'static>(
     } else {
         let replay = config("props::fails").seed(seed.wrapping_add(1)).tests(0);
         let again = check(&replay, generator.clone(), property);
-        let other = check(&config("props_fails"), generator, |_| true);
+        let other = check(&config("props_fails"), generator.clone(), |_| true);
+        let discards = check(&replay, generator, |_| TestResult::discard("now"));
         if (again.regressions.replayed, again.regressions.stale) != (1, 0) {
             Err(format!("run 2 replayed {:?}", again.regressions))
         } else if again.failure.as_ref().map(|f| f.seed) != Some(seed) || again.iterations != 0 {
             Err(format!("run 2 did not reproduce the failure from seed {seed}: {again}"))
         } else if (other.regressions.replayed, other.regressions.stale) != (0, 0) {
             Err(format!("another property sharing the file replayed {:?}", other.regressions))
+        } else if (discards.regressions.replayed, discards.regressions.stale) != (1, 1) {
+            Err(format!("a discarded stored input was replayed as {:?}", discards.regressions))
         } else {
             Ok(())
         }

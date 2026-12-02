@@ -1,7 +1,7 @@
 diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
 --- a/crates/ephyra/src/runner/mod.rs
 +++ b/crates/ephyra/src/runner/mod.rs
-@@ -228,9 +228,6 @@
+@@ -228,9 +228,6 @@ pub struct Run<G: Gen, P> {
      /// Also the run's seed and property name.
      report: Report,
      started: Instant,
@@ -11,7 +11,7 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
      seen: HashSet<u64>,
      generated: u64,
      pool: Pool<G::Value>,
-@@ -306,7 +303,6 @@
+@@ -312,7 +309,6 @@ where
              exec: Exec { property, coverage: CoverageState::default(), sinks, naming },
              report,
              started: Instant::now(),
@@ -19,14 +19,16 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
              seen: HashSet::new(),
              generated: 0,
              covers: BTreeMap::new(),
-@@ -355,13 +351,6 @@
+@@ -361,15 +357,6 @@ where
          } else if self.pending.is_some() {
              self.fail();
          }
--        // Whatever ended the search, discards alone are not a pass.
+-        // Whatever ended the search, discards alone are not a pass, and neither is a
+-        // discarded replay point when nothing else was tested.
+-        let replay_discarded = self.report.replay.as_ref().is_some_and(|r| r.discarded);
 -        if self.report.status == Status::Passed
 -            && self.report.tests == 0
--            && self.report.discarded > 0
+-            && (self.report.discarded > 0 || replay_discarded)
 -        {
 -            self.report.status = Status::GaveUp;
 -        }
@@ -36,7 +38,7 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
 diff --git a/crates/ephyra/src/runner/search.rs b/crates/ephyra/src/runner/search.rs
 --- a/crates/ephyra/src/runner/search.rs
 +++ b/crates/ephyra/src/runner/search.rs
-@@ -53,10 +53,8 @@
+@@ -53,10 +53,8 @@ where
          if self.report.tests + self.failed >= self.config.tests {
              return false;
          }
