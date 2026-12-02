@@ -1,5 +1,4 @@
 diff --git a/crates/ephyra/src/runner/remember.rs b/crates/ephyra/src/runner/remember.rs
-index 5fd82ef..136dc88 100644
 --- a/crates/ephyra/src/runner/remember.rs
 +++ b/crates/ephyra/src/runner/remember.rs
 @@ -28,61 +28,6 @@ use {
@@ -64,7 +63,7 @@ index 5fd82ef..136dc88 100644
  impl<G, R, P> Run<G, P>
  where
      G: Gen,
-@@ -132,15 +77,13 @@ where
+@@ -154,15 +99,13 @@ where
              for entry in entries {
                  let point = ReplayPoint { seed: entry.seed, iteration: entry.iteration };
                  self.report.regressions.replayed += 1;
@@ -82,7 +81,7 @@ index 5fd82ef..136dc88 100644
                      self.report.regressions.stale += 1;
                      self.report.warn(
                          "regressions",
-@@ -151,8 +94,7 @@ where
+@@ -173,8 +116,7 @@ where
                          ),
                      );
                      continue;
@@ -91,8 +90,8 @@ index 5fd82ef..136dc88 100644
 +                }
                  let at = input.at("regression", self.report.seed);
                  let ran = self.run_property(input.value.clone(), at);
-                 if let Some(signature) = ran.signature {
-@@ -160,14 +102,6 @@ where
+                 if let Ok(crate::Outcome::Discard(reason)) = &ran.result {
+@@ -193,14 +135,6 @@ where
                      if !self.carry_on() {
                          return true;
                      }
@@ -107,7 +106,7 @@ index 5fd82ef..136dc88 100644
                  }
              }
          }
-@@ -204,40 +138,3 @@ where
+@@ -237,40 +171,3 @@ where
          }
      }
  }
