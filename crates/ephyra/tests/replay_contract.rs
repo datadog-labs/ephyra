@@ -208,6 +208,27 @@ const INPUTS: &[Input] = &[
             .filter("two items", |s| s.len() >= 2);
         replays(set.boxed(), s)
     }),
+    ("HashMap with reassigned values", |seed| {
+        let dir = tempfile::tempdir().unwrap();
+        let config =
+            Config::default().seed(seed).name("map").regressions_dir(dir.path()).no_shrink();
+        let map = |shift: u8| {
+            move |source: &mut Source| -> HashMap<u8, u8> {
+                let n = source.int(5u8..=12);
+                (0..n).map(|key| (key, (key + shift) % n)).collect()
+            }
+        };
+        let first = check(&config, map(0), |_| false);
+        if !first.regressions.saved {
+            return Err(format!("run 1 did not save the map: {first}"));
+        }
+        // Rotating the values preserves both sets of numbers but changes every entry.
+        let changed = check(&config.tests(0), map(1), |_| false);
+        if changed.regressions.stale != 1 || changed.failure.is_some() {
+            return Err(format!("replayed a changed map: {changed}"));
+        }
+        Ok(())
+    }),
     ("HashMap<u8, char>", |s| {
         let map = gens::vec((gens::int(0u8..=99), gens::ascii_char()))
             .len(2..=6)
