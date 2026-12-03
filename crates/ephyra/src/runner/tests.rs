@@ -107,6 +107,43 @@ fn replay_point_reproduces_without_random_search() {
 }
 
 #[test]
+fn a_discarded_replay_does_not_report_a_pass() {
+    let point = crate::ReplayPoint { seed: 7, iteration: 0 };
+    let generator = gens::constant(1u8).filter("excluded", |_| false);
+    let report = check(&cfg().tests(0).replay(point), generator, |_| -> bool {
+        panic!("the generator discarded the input before the property")
+    });
+    let text = report.to_string();
+    assert_eq!(report.status, Status::GaveUp, "{text}");
+    assert!(report.replay.as_ref().unwrap().discarded, "{text}");
+    assert!(text.contains("replay point 7:0 was discarded"), "{text}");
+    assert!(report.health.iter().any(|w| w.kind == "replay_discarded"), "{text}");
+}
+
+#[test]
+fn a_replay_the_property_discards_does_not_report_a_pass() {
+    let point = crate::ReplayPoint { seed: 7, iteration: 0 };
+    let report = check(&cfg().tests(0).replay(point), gens::constant(1u8), |_| {
+        crate::TestResult::discard("precondition")
+    });
+    let text = report.to_string();
+    assert_eq!(report.status, Status::GaveUp, "{text}");
+    assert!(report.replay.as_ref().unwrap().discarded, "{text}");
+    let warning = report.health.iter().find(|w| w.kind == "replay_discarded");
+    assert!(warning.is_some_and(|w| w.message.contains("precondition")), "{text}");
+}
+
+#[test]
+fn a_replay_that_passes_says_so() {
+    let point = crate::ReplayPoint { seed: 7, iteration: 0 };
+    let report = check(&cfg().tests(0).replay(point), gens::constant(1u8), |_| true);
+    let text = report.to_string();
+    assert_eq!(report.status, Status::Passed, "{text}");
+    assert!(!report.replay.as_ref().unwrap().discarded, "{text}");
+    assert!(text.contains("replay point 7:0 passed"), "{text}");
+}
+
+#[test]
 fn replaying_where_the_generator_panicked_aborts() {
     // #97: the point counted as a pass, and a run under another seed ended `ok`.
     let generator =

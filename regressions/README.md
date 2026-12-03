@@ -38,6 +38,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`any-float-shrink-cycle`](any-float-shrink-cycle) | | shrink-termination | ephyra-agent | ephyra-agent |
 | [`names-sharing-a-file-replay-each-other`](names-sharing-a-file-replay-each-other) | #48 | replay-isolation | Doğaç Eldenk | Yusuf Eren Bozkurt (#136) |
 | [`hash-collection-replays-stale`](hash-collection-replays-stale) | #46 | replay-fidelity | Doğaç Eldenk | Bruno Volpato (#73) |
+| [`discarded-regression-counts-as-replayed`](discarded-regression-counts-as-replayed) | | replay-fidelity | (review of #146) | |
 | [`save-glues-onto-a-line-without-newline`](save-glues-onto-a-line-without-newline) | #59 | replay-durability | Doğaç Eldenk | |
 | [`a-bad-line-drops-the-file`](a-bad-line-drops-the-file) | #59 | replay-durability | Doğaç Eldenk | |
 | [`result-ok-value-ignored`](result-ok-value-ignored) | | verdict-return-value | (described in #63) | Bruno Volpato (#63) |
@@ -49,7 +50,11 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`handled-panic-becomes-the-message`](handled-panic-becomes-the-message) | #58 | report-message | Doğaç Eldenk | |
 | [`resumed-payload-message-lost`](resumed-payload-message-lost) | #101 | report-message | David R. MacIver | |
 | [`two-panics-on-a-line-are-one-failure`](two-panics-on-a-line-are-one-failure) | #100 | report-failure-kept | David R. MacIver | |
+| [`max-depth-fresh-value-at-the-top`](max-depth-fresh-value-at-the-top) | | generator-domain | (injected, #143) | never shipped |
+| [`max-depth-option-at-depth-zero`](max-depth-option-at-depth-zero) | | generator-domain | (injected, #143) | never shipped |
+| [`max-depth-children-not-candidates`](max-depth-children-not-candidates) | | shrink-progress | (injected, #143) | never shipped |
 | [`replay-of-a-generator-panic-passes`](replay-of-a-generator-panic-passes) | #97 | report-replay | David R. MacIver | |
+| [`discarded-replay-reports-a-pass`](discarded-replay-reports-a-pass) | | report-replay | Vincent Koc | Vincent Koc (#146) |
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
@@ -60,12 +65,13 @@ These properties catch the injected bugs.
 - [`every_builtin_generator_keeps_its_contract`](../crates/ephyra/tests/gen_contract.rs) catches
   the generator bugs (the first five rows, and `a-choice-runs-other-alternatives-hooks`).
 - [`a_saved_failure_is_replayed_for_its_own_property_only`](../crates/ephyra/tests/replay_contract.rs)
-  catches the replay bugs (the next four).
+  catches the replay bugs (the next five).
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
   catches the verdict bugs (the next five).
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
-  report bugs.
-- [`coverage_runs_do_not_count_the_same_time_twice`](../crates/ephyra/src/runner/tests.rs) checks that serialized coverage runs fit within the elapsed wall time.
+  report bugs, including discarded replay points.
+- [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
+- [`coverage_runs_do_not_count_the_same_time_twice`](../crates/ephyra/src/runner/tests.rs) checks that the combined duration reported by queued runs does not exceed the elapsed time since the coverage lock was released.
 
 ## An entry
 
