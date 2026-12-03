@@ -1,0 +1,22 @@
+{
+ "id": "config-file-resets-omitted-fields",
+ "title": "EPHYRA_CONFIG resets settings that the file omits",
+ "class": "config-precedence",
+ "symptom": "soundness-false-pass",
+ "issue": 45,
+ "cause": "The file was applied to defaults, so it could silently lower the test limit and discard other settings from code.",
+ "reported_by": "Doğaç Eldenk, found with Ephyra",
+ "fixed_by": "Bruno Volpato, #77",
+ "oracles": [
+  {
+   "target": "test:config_contract",
+   "name": "each_setting_uses_the_last_layer_that_names_it"
+  }
+ ],
+ "regression": [
+  {
+   "target": "lib",
+   "name": "config::tests::config_file_then_variables"
+  }
+ ]
+}

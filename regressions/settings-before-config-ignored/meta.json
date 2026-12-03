@@ -1,0 +1,23 @@
+{
+ "id": "settings-before-config-ignored",
+ "title": "#[ephyra::test] ignores settings before config",
+ "class": "config-precedence",
+ "symptom": "soundness-false-pass",
+ "issue": 55,
+ "cause": "The macro replaced the entire configuration when it reached config, discarding earlier settings.",
+ "reported_by": "Doğaç Eldenk, found with Ephyra",
+ "fixed_by": "Bruno Volpato, #81",
+ "oracles": [
+  {
+   "package": "ephyra-macros",
+   "target": "lib",
+   "name": "tests::moving_config_preserves_the_expansion"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:macros",
+   "name": "settings_override_config_in_written_order"
+  }
+ ]
+}

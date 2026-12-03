@@ -753,14 +753,16 @@ fn expand_arbitrary(input: DeriveInput) -> syn::Result<TokenStream2> {
 /// }
 /// ```
 ///
-/// Accepted arguments: `tests = N`, `seed = N`, `max_size = N`,
-/// `failures = N` (collect up to N distinct failures, see
-/// `Config::failures`), `config = <expression>` for a complete `Config`,
-/// `search = <expression>`,
-/// `gen = <expression>` and `metrics = <path>`. A search expression is
-/// called with `&mut Run` after replaying remembered failures and is
-/// responsible for driving the run; for example,
-/// `|run| loops::fuzz(run, &mut loops::Fifo::new(), 1_000)`. Ephyra still
+/// Each argument can appear at most once, in any order. The macro starts
+/// with the `Config` from `config = <expression>` or `Config::default()`.
+/// It then applies `tests = N`, `seed = N`, `max_size = N` and `failures = N`
+/// in the order written. Set `failures = N` to collect up to N distinct
+/// failures (see `Config::failures`).
+///
+/// The macro also accepts `search = <expression>`, `gen = <expression>`
+/// and `metrics = <path>`. After replaying remembered failures, Ephyra
+/// calls the search expression with `&mut Run` to drive the run. An example
+/// is `|run| loops::fuzz(run, &mut loops::Fifo::new(), 1_000)`. Ephyra still
 /// owns final shrinking, regression storage and reporting. A search that
 /// returns `Err` fails the test. A property failure takes precedence over
 /// the search error. Other search return values are ignored. The property
@@ -847,6 +849,8 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
 
     let mut config = quote!(::ephyra::Config::default());
     let (mut search, mut strategy, mut metrics) = (None, None, None);
+    let mut settings = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for meta in args {
         let Meta::NameValue(pair) = meta else {
             return Err(syn::Error::new(
@@ -855,33 +859,29 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
                  metrics)",
             ));
         };
-        let value: &Expr = &pair.value;
         let key = pair.path.get_ident().map(ToString::to_string).unwrap_or_default();
-        let slot = match key.as_str() {
-            "search" => &mut search,
-            "gen" => &mut strategy,
-            "metrics" => &mut metrics,
-            _ => {
-                config = match key.as_str() {
-                    "tests" => quote!(#config.tests(#value)),
-                    "seed" => quote!(#config.seed(#value)),
-                    "max_size" => quote!(#config.max_size(#value)),
-                    "failures" => quote!(#config.failures(#value)),
-                    "config" => quote!(#value),
-                    _ => {
-                        return Err(syn::Error::new(
-                            pair.path.span(),
-                            "unknown ephyra::test argument; expected tests, seed, max_size, \
-                             failures, config, search, gen or metrics",
-                        ));
-                    },
-                };
-                continue;
-            },
-        };
-        if slot.replace(pair.value.clone()).is_some() {
+        if !seen.insert(key.clone()) {
             return Err(syn::Error::new(pair.path.span(), format!("duplicate `{key}` argument")));
         }
+        let value = pair.value;
+        match key.as_str() {
+            "tests" | "seed" | "max_size" | "failures" => settings.push((pair.path, value)),
+            // Group the expression to avoid unused braces or parentheses warnings.
+            "config" => config = quote!((#value)),
+            "search" => search = Some(value),
+            "gen" => strategy = Some(value),
+            "metrics" => metrics = Some(value),
+            _ => {
+                return Err(syn::Error::new(
+                    pair.path.span(),
+                    "unknown ephyra::test argument; expected tests, seed, max_size, failures, \
+                     config, search, gen or metrics",
+                ));
+            },
+        }
+    }
+    for (setter, value) in settings {
+        config = quote!(::ephyra::Config::#setter(#config, #value));
     }
     let per_parameter = parameter_strategies.iter().any(Option::is_some);
     if per_parameter && strategy.is_some() {
@@ -1099,5 +1099,34 @@ mod tests {
         assert!(expanded.contains("__ephyra_check_p"), "{expanded}");
         assert!(!expanded.contains("# [ephyra"), "the attribute is removed: {expanded}");
         assert!(expand("gen = both()", "fn p(#[ephyra(gen = one())] s: String) {}").is_err());
+    }
+
+    #[::core::prelude::v1::test]
+    fn moving_config_preserves_the_expansion() {
+        let item = "fn p(#[ephyra(gen = bytes())] x: u8) -> TestResult { todo!() }";
+        let mut orders = vec![vec!["config = suite()"]];
+        while let Some(mut args) = orders.pop() {
+            // Enumerate every ordered subset of the four settings.
+            for setting in ["tests = 1", "seed = 2", "max_size = 3", "failures = 4"] {
+                if !args.contains(&setting) {
+                    let mut next = args.clone();
+                    next.push(setting);
+                    orders.push(next);
+                }
+            }
+            let first = expand(&args.join(", "), item).unwrap();
+            for i in 1..args.len() {
+                args.swap(i - 1, i);
+                assert_eq!(expand(&args.join(", "), item).unwrap(), first, "{args:?}");
+            }
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn rejects_duplicate_arguments() {
+        for key in ["tests", "seed", "max_size", "failures", "config", "search", "gen", "metrics"] {
+            let error = expand(&format!("{key} = a, {key} = b"), "fn p(a: u8) {}").unwrap_err();
+            assert_eq!(error.to_string(), format!("duplicate `{key}` argument"));
+        }
     }
 }

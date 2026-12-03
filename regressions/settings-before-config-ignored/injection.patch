@@ -1,0 +1,15 @@
+diff --git a/crates/ephyra-macros/src/lib.rs b/crates/ephyra-macros/src/lib.rs
+--- a/crates/ephyra-macros/src/lib.rs
++++ b/crates/ephyra-macros/src/lib.rs
+@@ -620,7 +620,10 @@
+         match key.as_str() {
+             "tests" | "seed" | "max_size" | "failures" => settings.push((pair.path, value)),
+             // Group the expression to avoid unused braces or parentheses warnings.
+-            "config" => config = quote!((#value)),
++            "config" => {
++                settings.clear();
++                config = quote!((#value));
++            },
+             "search" => search = Some(value),
+             "gen" => strategy = Some(value),
+             "metrics" => metrics = Some(value),

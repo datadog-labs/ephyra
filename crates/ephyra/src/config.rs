@@ -23,6 +23,12 @@
 //! variables. Problems (unknown `EPHYRA_*` names, unparsable values) are
 //! reported as `config_env` health warnings, never silently ignored.
 //!
+//! The file overrides only the fields it contains. For example,
+//! `{ "shrink": { "max_steps": 5 } }` preserves `shrink.enabled`.
+//! `null` clears an optional setting. A replay point and a coverage target
+//! list are each replaced as a whole. If the file is invalid, none of its
+//! settings apply.
+//!
 //! | Variable | Field |
 //! |---|---|
 //! | `EPHYRA_CONFIG` | path of a JSON file with any subset of fields (needs the `json` feature) |
@@ -631,6 +637,16 @@ impl Config {
         serde_json::from_str(json)
     }
 
+    /// Apply the file to a copy so that an invalid group cannot leave partial changes.
+    #[cfg(feature = "json")]
+    fn with_json(&self, json: &str) -> Result<Self, serde_json::Error> {
+        let mut parsed = Self::from_json(json)?;
+        // Serde skips the callback even if the file has a `signature` key.
+        parsed.signature = self.signature.clone();
+        let mut config = self.clone();
+        config.overlay(parsed, &serde_json::from_str(json)?)?;
+        Ok(config)
+    }
 
     /// Apply `EPHYRA_*` overrides from `vars`, returning the new
     /// configuration and a description of every problem encountered.
@@ -648,7 +664,7 @@ impl Config {
             #[cfg(feature = "json")]
             match std::fs::read_to_string(path) {
                 Ok(text) => {
-                    match Self::from_json(&text) {
+                    match self.with_json(&text) {
                         Ok(from_file) => self = from_file,
                         Err(e) => problems.push(format!("EPHYRA_CONFIG={path}: invalid JSON: {e}")),
                     }
@@ -740,6 +756,52 @@ impl Config {
     }
 }
 
+/// Copy only the named fields from the parsed file. Recurse into the groups
+/// after `;`. This avoids serializing code settings such as infinite ratios
+/// and non-UTF-8 paths. The exhaustive pattern catches missing fields at
+/// compile time.
+#[cfg(feature = "json")]
+macro_rules! overlay {
+    ($($t:ident { $($field:ident),* $(; $($group:ident),*)? })*) => {$(
+        impl $t {
+            fn overlay(
+                &mut self,
+                parsed: Self,
+                json: &serde_json::Value,
+            ) -> Result<(), serde_json::Error> {
+                // serde also reads a struct from an array of its fields.
+                let Some(json) = json.as_object() else {
+                    let expected = concat!("struct ", stringify!($t));
+                    let found = serde::de::Unexpected::Seq;
+                    return Err(serde::de::Error::invalid_type(found, &expected));
+                };
+                let $t { $($field,)* $($($group,)*)? } = parsed;
+                $(if json.contains_key(stringify!($field)) {
+                    self.$field = $field;
+                })*
+                $($(if let Some(json) = json.get(stringify!($group)) {
+                    self.$group.overlay($group, json)?;
+                })*)?
+                Ok(())
+            }
+        }
+    )*};
+}
+#[cfg(feature = "json")]
+overlay! {
+    Config {
+        tests, budget_ms, seed, max_size, max_discard_ratio, timeout_ms, filter_max_attempts,
+        name, replay, failures, signature;
+        shrink, target, coverage, locate, regressions, report
+    }
+    ShrinkConfig { enabled, max_steps, timeout_ms }
+    TargetConfig { tests, pool_size, energy, explore }
+    CoverageConfig { enabled, filter, guided, profraw_dir, min_cover, targets, targets_file, html }
+    LocateConfig { enabled, neighbourhood, top }
+    RegressionsConfig { dir, save, replay }
+    ReportConfig { truncate_debug_at, json_path, samples, observations }
+}
+
 fn parse_bool(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
@@ -801,21 +863,70 @@ mod tests {
     #[cfg(feature = "json")]
     #[test]
     fn config_file_then_variables() {
-        let dir = std::env::temp_dir().join(format!("ephyra-config-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cfg.json");
-        std::fs::write(&path, r#"{ "tests": 7, "max_size": 3 }"#).unwrap();
-        let (config, problems) = Config::default().apply_env_vars(vars(&[
-            ("EPHYRA_CONFIG", path.to_str().unwrap()),
-            ("EPHYRA_TESTS", "9"),
-        ]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cfg.json");
+        let file = ("EPHYRA_CONFIG", path.to_str().unwrap());
+        let code = Config::default().tests(50).seed(7).failures(3).no_regressions();
+        std::fs::write(&path, r#"{ "max_size": 5 }"#).unwrap();
+        let (config, problems) = code.clone().apply_env_vars(vars(&[file]));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config, code.clone().max_size(5));
+
+        std::fs::write(
+            &path,
+            r#"{
+                "tests": 7, "max_size": 3, "timeout_ms": null, "signature": "ignored",
+                "shrink": { "max_steps": 5, "timeout_ms": null }, "target": { "tests": 5 },
+                "coverage": { "guided": true }, "locate": { "top": 4 },
+                "regressions": { "replay": true }, "report": { "samples": 1 }
+            }"#,
+        )
+        .unwrap();
+        let mut code = code
+            .max_discard_ratio(f64::INFINITY)
+            .timeout(Duration::from_secs(1))
+            .signature(|_| "one".to_string())
+            .no_shrink();
+        code.target.pool_size = 2;
+        code.coverage.filter = "my_lib".to_string();
+        code.locate.enabled = false;
+        code.report.truncate_debug_at = 80;
+        let mut expected = code.clone();
+        expected.max_size = 3;
+        expected.timeout_ms = None;
+        expected.shrink.max_steps = 5;
+        expected.shrink.timeout_ms = None;
+        expected.target.tests = 5;
+        expected.coverage.guided = true;
+        expected.locate.top = 4;
+        expected.regressions.replay = true;
+        expected.report.samples = 1;
+        let (config, problems) = code.clone().apply_env_vars(vars(&[file, ("EPHYRA_TESTS", "9")]));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(config.tests, 9, "variables beat the file");
-        assert_eq!(config.max_size, 3, "the file beats the defaults");
-        let (_, problems) =
-            Config::default().apply_env_vars(vars(&[("EPHYRA_CONFIG", "/nonexistent/cfg.json")]));
+        expected.tests = 9;
+        assert_eq!(config, expected, "the file changes what it mentions");
+
+        for text in [
+            "",
+            "5",
+            "null",
+            "[7]",
+            r#"{ "tests": 7, "max_size": null }"#,
+            r#"{ "tests": 7, "shrink": null }"#,
+            r#"{ "tests": 7, "shrink": [true] }"#,
+            r#"{ "tests": 7, "shrink": { "enabled": true, "max_steps": "5" } }"#,
+            r#"{ "tests": 7, "replay": { "seed": 1 } }"#,
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let (config, problems) = code.clone().apply_env_vars(vars(&[file]));
+            assert_eq!(problems.len(), 1, "{text}: {problems:?}");
+            assert!(problems[0].contains("EPHYRA_CONFIG"), "{problems:?}");
+            assert_eq!(config, code, "{text}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        let (_, problems) = code.apply_env_vars(vars(&[file]));
         assert_eq!(problems.len(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(feature = "json")]
