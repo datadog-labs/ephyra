@@ -193,6 +193,31 @@ fn config_expression_is_accepted(a: u8, b: u8) -> Result<(), String> {
     }
 }
 
+fn next_limit() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[ephyra::test(
+    tests = 5,
+    failures = next_limit(),
+    config = Config::default().tests(2).seed(1).name("suite").no_regressions(),
+    max_size = next_limit(),
+    seed = 8,
+    search = |run| {
+        while run.wants_more() {
+            let input = run.draw().unwrap();
+            run.test(&input);
+        }
+        let report = run.report();
+        assert_eq!(report.tests, 5);
+        assert_eq!(report.seed, 8);
+        assert_eq!(report.max_size, 2, "failures is evaluated before max_size");
+        assert_eq!(report.name, "suite");
+    }
+)]
+fn settings_override_config_in_written_order(_value: u8) {}
+
 #[ephyra::test(
     config = Config::default().seed(4).tests(4).no_regressions(),
     search = |run| {

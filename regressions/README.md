@@ -62,6 +62,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
 | [`config-file-resets-omitted-fields`](config-file-resets-omitted-fields) | #45 | config-precedence | Doğaç Eldenk | Bruno Volpato (#77) |
+| [`settings-before-config-ignored`](settings-before-config-ignored) | #55 | config-precedence | Doğaç Eldenk | Bruno Volpato (#81) |
 
 These properties catch the injected bugs.
 
@@ -75,6 +76,7 @@ These properties catch the injected bugs.
   report bugs, including discarded replay points.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
 - [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches the settings bugs: a setting takes the value of the last layer that names it.
+- [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) checks that moving `config` among the settings leaves the generated test and strategy check unchanged.
 
 ## An entry
 
