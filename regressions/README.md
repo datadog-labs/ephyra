@@ -64,6 +64,8 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
+| [`mutator-seeded-by-call-count`](mutator-seeded-by-call-count) | | report-replay | Bruno Volpato | Bruno Volpato (#75) |
+| [`mutator-ignores-filter-limit`](mutator-ignores-filter-limit) | #112 | report-counterexample | David R. MacIver | Bruno Volpato (#75) |
 | [`config-file-resets-omitted-fields`](config-file-resets-omitted-fields) | #45 | config-precedence | Doğaç Eldenk | Bruno Volpato (#77) |
 | [`settings-before-config-ignored`](settings-before-config-ignored) | #55 | config-precedence | Doğaç Eldenk | Bruno Volpato (#81) |
 
@@ -76,7 +78,8 @@ These properties catch the injected bugs.
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
   catches the verdict bugs (the next eight), including time limits and custom searches.
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
-  report bugs, including discarded replay points.
+  report bugs, including false passes on discarded replays and mutation checks that miss
+  failures or cannot reproduce them.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
 - [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches `config-file-resets-omitted-fields`: every setting takes the value of the last layer (code, `EPHYRA_CONFIG`, `EPHYRA_*`) that names it.
 - [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) catches `settings-before-config-ignored`, the same contract for the macro's layer: over every order of the arguments, `#[ephyra::test]` applies its settings over `config` in the order written.

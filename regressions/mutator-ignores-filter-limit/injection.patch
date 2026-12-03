@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra/src/verify/mod.rs b/crates/ephyra/src/verify/mod.rs
+--- a/crates/ephyra/src/verify/mod.rs
++++ b/crates/ephyra/src/verify/mod.rs
+@@ -160,7 +160,7 @@
+     let config = authored_by(config, &support);
+     let run = Run::with_property(&config, Cases(shared), |config| {
+         let max_size = config.max_size;
+-        let attempts = config.filter_max_attempts;
++        let attempts = crate::source::DEFAULT_FILTER_MAX_ATTEMPTS;
+         move |case: Case<G::Value>| {
+             // A shrink candidate outside the support cannot be a counterexample (#113).
+             if !support(&case.value) {

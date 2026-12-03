@@ -1,0 +1,26 @@
+{
+ "id": "mutator-seeded-by-call-count",
+ "title": "A seeded mutation check can miss a failure or lose it on replay",
+ "class": "report-replay",
+ "symptom": "non-reproducible",
+ "issue": null,
+ "cause": "The call counter can reuse the generator's random stream and changes the mutation seed on each rerun.",
+ "reported_by": "Bruno Volpato (#75)",
+ "fixed_by": "Bruno Volpato (#75)",
+ "oracles": [
+  {
+   "target": "test:report_contract",
+   "name": "what_a_failing_report_says_is_true"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:mutator_checks",
+   "name": "a_seeded_mutator_does_not_replay_the_generator"
+  },
+  {
+   "target": "test:mutator_checks",
+   "name": "a_rare_mutator_failure_replays"
+  }
+ ]
+}
