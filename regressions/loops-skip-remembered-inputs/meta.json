@@ -1,0 +1,26 @@
+{
+ "id": "loops-skip-remembered-inputs",
+ "title": "A loop over Run, or a shipped search loop, skips the replay point and the stored regressions",
+ "class": "replay-fidelity",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "only check called Run::remembered; wants_more and the shipped loops searched without replaying, so a saved failure could pass on the next run",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #68",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #68",
+ "oracles": [
+  {
+   "target": "test:replay_contract",
+   "name": "a_saved_failure_is_replayed_for_its_own_property_only"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:remembered",
+   "name": "every_loop_tests_the_replay_point_first"
+  },
+  {
+   "target": "test:remembered",
+   "name": "stored::every_loop_replays_the_stored_regressions_once"
+  }
+ ]
+}

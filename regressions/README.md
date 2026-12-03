@@ -43,6 +43,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`save-glues-onto-a-line-without-newline`](save-glues-onto-a-line-without-newline) | #59 | replay-durability | Doğaç Eldenk | |
 | [`a-bad-line-drops-the-file`](a-bad-line-drops-the-file) | #59 | replay-durability | Doğaç Eldenk | |
 | [`mutation-failure-not-saved`](mutation-failure-not-saved) | | replay-fidelity | Bruno Volpato | Bruno Volpato (#74) |
+| [`loops-skip-remembered-inputs`](loops-skip-remembered-inputs) | | replay-fidelity | Bruno Volpato | Bruno Volpato (#68) |
 | [`result-ok-value-ignored`](result-ok-value-ignored) | | verdict-return-value | (described in #63) | Bruno Volpato (#63) |
 | [`run-of-discards-passes`](run-of-discards-passes) | | verdict-evidence | (described in #65) | Bruno Volpato (#65) |
 | [`panic-after-discard-aborts`](panic-after-discard-aborts) | | verdict-discard | (described in #76) | Bruno Volpato (#76) |
@@ -71,7 +72,7 @@ These properties catch the injected bugs.
 - [`every_builtin_generator_keeps_its_contract`](../crates/ephyra/tests/gen_contract.rs) catches
   the generator bugs (the first five rows, and `a-choice-runs-other-alternatives-hooks`).
 - [`a_saved_failure_is_replayed_for_its_own_property_only`](../crates/ephyra/tests/replay_contract.rs)
-  catches the replay bugs (the next six).
+  catches the replay bugs (the next eight), whatever drives the run that replays.
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
   catches the verdict bugs (the next eight), including time limits and custom searches.
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the

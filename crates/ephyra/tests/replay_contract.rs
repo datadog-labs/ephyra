@@ -10,9 +10,12 @@
 //!   unmutated inputs. After a file loses its final newline or gains a non-UTF-8 line,
 //!   `load(name)` still returns the entries saved under `name` in order. Names that
 //!   differ only in punctuation or in non-ASCII letters can share a file.
-//! - In the **end-to-end test**, `check` replays a saved failure under a different seed,
-//!   whether the input was drawn or mutated. A run under another name replays nothing.
-//!   If the property now discards the saved input, the runner counts it as stale.
+//! - **End to end**: a failure one run saves, the next run of the same property replays
+//!   under a different seed, whether the input was drawn or mutated, and whatever drives
+//!   that run: `check`, a loop over `Run::wants_more`, `loops::fuzz`, `loops::target`,
+//!   `loops::perf_fuzz`, or a custom search as `#[ephyra::test(search = ...)]` runs it. A
+//!   run under another name replays nothing. If the property now discards the saved
+//!   input, the runner counts it as stale.
 //!
 //! See CONTRIBUTING.md, "Bugs: a property for the class, and a regression entry".
 #![cfg(feature = "json")]
@@ -37,10 +40,14 @@ use ephyra::{
     Config,
     Gen,
     GenExt,
+    Report,
+    Run,
     Source,
     TestResult,
+    Testable,
     check,
     gens,
+    loops,
     regressions::{
         self,
         Entry,
@@ -155,15 +162,65 @@ fn a_saved_failure_is_replayed_for_its_own_property_only() {
         for _ in 0..8 {
             let seed = seeds.int(0u64..=u64::MAX);
             if let Err(why) = replays(seed) {
-                panic!("{kind}, seed {seed}: {why}");
+                let driver = DRIVERS[driver_for(seed)];
+                panic!("{kind}, seed {seed}, run 2 driven by {driver}: {why}");
             }
         }
     }
 }
 
+/// What drives the run that should replay a saved failure.
+const DRIVERS: [&str; 6] = ["check", "wants_more", "fuzz", "target", "perf_fuzz", "search"];
+
+/// Each seed's driver, so that eight seeds meet all of them.
+fn driver_for(seed: u64) -> usize {
+    (seed % DRIVERS.len() as u64) as usize
+}
+
+/// Run `property` over `generator` the way `DRIVERS[driver]` does. The loops get a little
+/// fuel: what they should do first is the replay.
+fn drive<T, R>(
+    driver: usize,
+    config: &Config,
+    generator: BoxGen<T>,
+    property: impl FnMut(T) -> R,
+) -> Report
+where
+    T: Clone + Debug + 'static,
+    R: Testable,
+{
+    const FUEL: u64 = 4;
+    match DRIVERS[driver] {
+        "check" => check(config, generator, property),
+        "search" => {
+            ephyra::__search::drive(config, generator, property, |run| {
+                loops::fuzz(run, &mut loops::Fifo::new(), FUEL);
+                None
+            })
+        },
+        name => {
+            let mut run = Run::new(config, generator, property);
+            match name {
+                "wants_more" => {
+                    while run.wants_more() {
+                        if let Some(input) = run.draw() {
+                            run.test(&input);
+                        }
+                    }
+                },
+                "fuzz" => loops::fuzz(&mut run, &mut loops::Fifo::new(), FUEL),
+                "target" => loops::target(&mut run, &mut loops::Fifo::new(), FUEL),
+                _ => loops::perf_fuzz(&mut run, &mut loops::Fifo::new(), FUEL),
+            }
+            run.finish()
+        },
+    }
+}
+
 /// Run 1 of a property over `generator` that fails on every input saves the failure;
-/// run 2 replays it (not stale); a run under a name sharing the file replays nothing; a
-/// run whose property discards every input counts the stored one as stale.
+/// run 2, driven the seed's way, replays it (not stale) before anything else; a run under
+/// a name sharing the file replays nothing; a run whose property discards every input
+/// counts the stored one as stale.
 fn replays<T: Clone + Debug + 'static>(generator: BoxGen<T>, seed: u64) -> Result<(), String> {
     replays_failure(generator, seed, |_| false)
 }
@@ -182,7 +239,7 @@ fn replays_failure<T: Clone + Debug + 'static>(
         Err(format!("run 1 did not save its failure: {:?}", first.regressions))
     } else {
         let replay = config("props::fails").seed(seed.wrapping_add(1)).tests(0);
-        let again = check(&replay, generator.clone(), property);
+        let again = drive(driver_for(seed), &replay, generator.clone(), property);
         let other = check(&config("props_fails"), generator.clone(), |_| true);
         let discards = check(&replay, generator, |_| TestResult::discard("now"));
         if (again.regressions.replayed, again.regressions.stale) != (1, 0) {

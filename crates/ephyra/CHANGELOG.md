@@ -49,6 +49,23 @@ All notable changes to `ephyra` are documented here. The format follows
   `config = ...` in the order written, wherever `config` is; settings written
   before `config` were dropped without being type-checked (#55). A duplicate
   argument is a compile error. By Bruno Volpato (#81).
+- Failures found by mutation are remembered: the regressions file keeps the
+  original draw and the mutations that made the input (`Entry::mutations`),
+  and the next run rebuilds and replays it. They used to be skipped, so a run
+  under a new seed could pass on unchanged code. A failure whose mutations do
+  not rebuild it is not saved, with a warning. Code that builds `Entry` or
+  `Failure` literals must add `mutations` and `seed`. By Bruno Volpato
+  (#74).
+- `Run::wants_more`, `loops::fuzz`, `loops::target` and `loops::perf_fuzz`
+  replay the replay point and the stored regressions before searching, once
+  per run (`Run::remembered` is idempotent). Only `check` did, so a loop
+  could print an `EPHYRA_REPLAY` line, save the failure, and pass on the next
+  run; `finish` warns about remembered inputs a loop never tested. By Bruno
+  Volpato (#68).
+- A stored hash map whose values moved between keys no longer replays as the
+  saved failure: replay compares whole entries of a reordered collection,
+  keeping keys with their values, signs, quoted text and the order of other
+  fields. By Bruno Volpato (#73).
 - The time budget and the timeout start after coverage setup, so a run that
   waited for another run's coverage no longer stops before it tested what it
   should, and `report.duration` no longer counts the wait. By Bruno Volpato
