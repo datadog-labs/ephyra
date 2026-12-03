@@ -1,7 +1,7 @@
 diff --git a/crates/ephyra/src/config.rs b/crates/ephyra/src/config.rs
 --- a/crates/ephyra/src/config.rs
 +++ b/crates/ephyra/src/config.rs
-@@ -135,8 +135,7 @@ pub struct Config {
+@@ -143,8 +143,7 @@ pub struct Config {
      /// How many distinct failures to look for. At 1 (the default) the run
      /// stops at the first failure. Above 1 it goes on until it has found
      /// this many failures with distinct signatures (see
@@ -14,7 +14,7 @@ diff --git a/crates/ephyra/src/config.rs b/crates/ephyra/src/config.rs
 diff --git a/crates/ephyra/src/runner/exec.rs b/crates/ephyra/src/runner/exec.rs
 --- a/crates/ephyra/src/runner/exec.rs
 +++ b/crates/ephyra/src/runner/exec.rs
-@@ -463,9 +463,7 @@ where
+@@ -472,9 +472,7 @@ where
      /// With [`Config::failures`](crate::Config::failures) above 1, the
      /// first failure of each new [signature](crate::signature) is kept
      /// instead (see [`failure`](Self::failure)), and failures with a
@@ -25,7 +25,7 @@ diff --git a/crates/ephyra/src/runner/exec.rs b/crates/ephyra/src/runner/exec.rs
      /// [`wants_more`](Self::wants_more) (or `test`, or `finish`) shrinks,
      /// remembers and records the kept failure, and the run goes on until
      /// that many distinct failures are found; a loop that shrinks by hand
-@@ -474,7 +472,6 @@ where
+@@ -483,7 +481,6 @@ where
      pub fn test(&mut self, input: &Input<G::Value>) -> Tested {
          let (tested, found, _) = self.test_input(input, true);
          if let Some(found) = found {
@@ -36,7 +36,7 @@ diff --git a/crates/ephyra/src/runner/exec.rs b/crates/ephyra/src/runner/exec.rs
 diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
 --- a/crates/ephyra/src/runner/mod.rs
 +++ b/crates/ephyra/src/runner/mod.rs
-@@ -85,8 +85,7 @@ pub(crate) use self::{
+@@ -89,8 +89,7 @@ pub(crate) use self::{
  /// Run `property` against inputs from `generator` until [`Config::tests`]
  /// inputs pass, one fails, too many are discarded, or a time limit elapses.
  /// With [`Config::failures`] above 1, a failure does not end the run until
@@ -46,7 +46,7 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
  ///
  /// Before random testing, an explicit replay point ([`Config::replay`] or
  /// `EPHYRA_REPLAY`) and any stored regressions for this property are
-@@ -193,7 +192,7 @@ fn property_name(config: &Config) -> String {
+@@ -203,7 +202,7 @@ fn property_name(config: &Config) -> String {
  /// distinct failures: [`test`](Self::test) keeps the first failure of each
  /// new signature, and [`wants_more`](Self::wants_more) shrinks, remembers
  /// and records it, then lets the loop go on until that many are found or
@@ -55,7 +55,7 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
  /// [`shrink`](Self::shrink), [`reproduces`](Self::reproduces) or
  /// [`shrunk_to`](Self::shrunk_to) when a failed test leaves
  /// [`failure`](Self::failure) set, before the next `wants_more`.
-@@ -247,8 +246,6 @@ pub struct Run<G: Gen, P> {
+@@ -266,8 +265,6 @@ pub struct Run<G: Gen, P> {
      /// With `Config::failures` above 1: the signatures found, in order,
      /// with how many failures had each.
      distinct: Vec<(exec::Signature, u64)>,
@@ -64,29 +64,23 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
      /// Mutations made through [`mutate`](Self::mutate), for the target
      /// summary of hand-written loops.
      mutations: u64,
-@@ -320,7 +317,6 @@ where
+@@ -346,7 +343,6 @@ where
              rng: ChaCha8Rng::seed_from_u64(mix(seed, u64::MAX - 1)),
              pending: None,
              distinct: Vec::new(),
 -            failed: 0,
              mutations: 0,
              shrinking: None,
-             #[cfg(feature = "coverage")]
+             remembered: None,
 diff --git a/crates/ephyra/src/runner/search.rs b/crates/ephyra/src/runner/search.rs
 --- a/crates/ephyra/src/runner/search.rs
 +++ b/crates/ephyra/src/runner/search.rs
-@@ -45,12 +45,12 @@ where
-     /// With [`Config::failures`](crate::Config::failures) above 1, a
-     /// failure kept by [`test`](Self::test) is first shrunk, remembered and
-     /// recorded, and the run stops only once that many distinct failures
--    /// are found or another rule fires. Failing inputs then count as tests.
-+    /// are found.
+@@ -47,7 +47,7 @@ where
+     /// [`test`](Self::test). These failures count toward the test limit.
+     /// The run stops once it has found the requested number of distinct failures.
      pub fn wants_more(&mut self) -> bool {
-         if !self.carry_on() || self.report.status != Status::Passed {
-             return false;
-         }
--        if self.report.tests + self.failed >= self.config.tests {
-+        if self.report.tests >= self.config.tests {
+-        if !self.searching() || self.report.tests + self.failed >= self.config.tests {
++        if !self.searching() || self.report.tests >= self.config.tests {
              return false;
          }
          !self.over_budget() && !self.timed_out_or_gave_up(self.report.discarded, self.config.tests)

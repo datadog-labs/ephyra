@@ -56,9 +56,8 @@ pub(super) struct Found<T> {
 impl<T> Found<T> {
     /// Where inputs derived from the failure (shrink candidates, neighbours,
     /// the minimal input) sit in the observation file.
-    pub(super) fn derived(&self, origin: &'static str, seed: u64) -> At {
-        let (iteration, size) = (self.input.iteration, self.input.size);
-        At { origin, seed, iteration, size, generate: std::time::Duration::ZERO }
+    pub(super) fn derived(&self, origin: &'static str) -> At {
+        At { generate: std::time::Duration::ZERO, ..self.input.at(origin) }
     }
 }
 
@@ -97,12 +96,7 @@ where
         };
         let signature = found.signature.clone();
         let value = found.input.value.clone();
-        let started = Instant::now();
-        let (rerun, observed) = evaluate(&mut self.exec.property, value.clone(), false);
-        self.report.prop_time += started.elapsed();
-        self.stats.prop_micros.push(micros(started.elapsed()));
-        let rerun = self.exec.signature(&rerun, observed.signature, Some(&value));
-        let flaky = rerun.as_ref() != Some(&signature);
+        let flaky = self.rerun(&value).as_ref() != Some(&signature);
         if flaky {
             self.report.warn(
                 "flaky",
@@ -120,6 +114,15 @@ where
             started: None,
         });
         !flaky
+    }
+
+    /// How the property fails on `value`, if it does.
+    pub(super) fn rerun(&mut self, value: &G::Value) -> Option<Signature> {
+        let started = Instant::now();
+        let (result, observed) = evaluate(&mut self.exec.property, value.clone(), false);
+        self.report.prop_time += started.elapsed();
+        self.stats.prop_micros.push(micros(started.elapsed()));
+        self.exec.signature(&result, observed.signature, Some(value))
     }
 
     /// Whether `candidate` fails the way the pending failure did (same
@@ -153,7 +156,7 @@ where
         shrinking: &mut Shrinking<G::Value>,
         candidate: G::Value,
     ) -> shrink::SameFailure {
-        let at = self.pending.as_ref()?.derived("shrink", self.report.seed);
+        let at = self.pending.as_ref()?.derived("shrink");
         let started = *shrinking.started.get_or_insert_with(Instant::now);
         shrinking.stats.steps += 1;
         let ran = self.exec.run(candidate, at, Some(&shrinking.signature));
@@ -208,7 +211,7 @@ where
         if !self.reproduce_pending() {
             return None;
         }
-        let at = self.pending.as_ref()?.derived("shrink", self.report.seed);
+        let at = self.pending.as_ref()?.derived("shrink");
         let mut shrinking = self.shrinking.take()?;
         if !shrinking.done && self.config.shrink.enabled {
             self.drive_shrink(&mut shrinking, at);
@@ -277,7 +280,7 @@ where
         let could_shrink = self.reproduce_pending();
         let found = self.pending.take()?;
         let mut shrinking = self.shrinking.take()?;
-        let at = found.derived("shrink", self.report.seed);
+        let at = found.derived("shrink");
         let Found { input, result, .. } = found;
         let (kind, mut message, mut location) = details(result);
         let original = counterexample(&input.value, limit);
@@ -304,7 +307,8 @@ where
         // The spectrum follows the first failure.
         #[cfg(feature = "coverage")]
         if self.exec.coverage.spectrum.is_some() && !flaky && self.report.failure.is_none() {
-            self.localize(&minimal, input.size, at, location.as_ref());
+            let neighbours = At { seed: self.report.seed, ..at };
+            self.localize(&minimal, input.size, neighbours, location.as_ref());
         }
         // Like Hypothesis's "minimal failing case", the sinks end with the
         // shrunk input, run once more so Tyche lists it first.
@@ -313,11 +317,8 @@ where
         }
 
         #[cfg(feature = "json")]
-        if self.config.regressions.save
-            && !flaky
-            && let Some(point) = input.point
-        {
-            self.remember_failure(point, &original, shrunk.as_ref());
+        if self.config.regressions.save && !flaky {
+            self.remember_failure(&input, &shrinking.signature, &original, shrunk.as_ref());
         }
 
         Some(Failure {
@@ -329,6 +330,7 @@ where
             iteration: input.iteration,
             shrunk,
             replay: input.point,
+            seed: input.seed,
             flaky,
             shrink: shrink_stats,
         })

@@ -44,15 +44,19 @@
 //!     v.len() <= 100
 //! });
 //! let mut pool = loops::Heap::new();
-//! loops::target(&mut run, &mut pool, 400);
+//! if !run.remembered() {
+//!     loops::target(&mut run, &mut pool, 400);
+//! }
 //! let best = pool.best().map(|seed| seed.feedback.score);
 //! run.finish().assert_passed();
 //! assert!(best.is_some());
 //! ```
 //!
-//! Each of the three runs for `fuel` iterations (each a draw or a mutation),
-//! or until the property fails, the generator panics, or the run's time
-//! limits ([`Config::budget_ms`](crate::Config::budget_ms) and
+//! The first iteration of each of the three tests the
+//! [remembered](Run::remembered) inputs, unless the run already did. The loop
+//! runs for `fuel` iterations (each a draw or a mutation), or until the
+//! property fails, the generator panics, or the run's time limits
+//! ([`Config::budget_ms`](crate::Config::budget_ms) and
 //! [`Config::timeout_ms`](crate::Config::timeout_ms)) end it, and leaves the
 //! report to [`Run::finish`]. The steps behind them are public, so a loop
 //! that fits none of the three is a page of code: see
@@ -520,7 +524,7 @@ where
     P: FnMut(G::Value) -> R,
     S: SeedPool<G::Value, Validity> + ?Sized,
 {
-    if !run.carry_on() || run.report().status != Status::Passed || run.out_of_time() {
+    if !run.searching() || run.out_of_time() {
         return false;
     }
     let (input, mutated) = match pool.sample() {
@@ -542,7 +546,10 @@ where
         .filter(|feedback| feedback.valid || pool.wants_invalid())
         .filter(|feedback| useful(pool, feedback));
     match invest {
-        Some(feedback) => pool.invest(input.value, feedback),
+        Some(feedback) => {
+            run.note_tested_seed();
+            pool.invest(input.value, feedback);
+        },
         None if mutated => pool.revise(),
         None => {},
     }
@@ -1154,7 +1161,7 @@ mod tests {
         assert_eq!(report.status, Status::Failed, "{report}");
         let failure = report.failure.as_ref().unwrap();
         assert_eq!(failure.counterexample().debug, "[3, 1, 2, 0, 3, 1]");
-        assert!(report.to_string().contains("found in the targeted phase"), "{report}");
+        assert!(report.to_string().contains("found by mutation"), "{report}");
     }
 
     #[test]

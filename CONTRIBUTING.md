@@ -47,8 +47,9 @@ A bug fix comes with two tests and a record:
    example: one property, "every built-in generator keeps its contract", catches five
    unrelated generator bugs (#40, #41, #44, #47 and a shrink cycle);
    [`crates/ephyra/tests/replay_contract.rs`](crates/ephyra/tests/replay_contract.rs),
-   "a saved failure is replayed, for its own property only", catches four replay bugs
-   (#46, #48 and two causes of #59); and
+   "a saved failure is replayed, for its own property only", catches eight replay bugs
+   (#46, #48, two causes of #59, mixed-up map entries, failures found by mutation, loops
+   that skipped replay, and a discarded regression counted as replayed); and
    [`crates/ephyra/tests/verdict_contract.rs`](crates/ephyra/tests/verdict_contract.rs),
    "a run's verdict matches what its inputs did", catches eight runner bugs (#42, #102,
    three false passes or aborts, two broken time limits and an ignored search error); and

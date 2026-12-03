@@ -566,7 +566,7 @@ fn targeted_search_finds_what_random_search_misses() {
         .map(|x| x.parse().unwrap())
         .collect();
     assert_eq!(shrunk.iter().sum::<u32>(), 1900, "{shrunk:?}");
-    assert!(report.to_string().contains("found in the targeted phase"));
+    assert!(report.to_string().contains("found by mutation"));
 
     let again = check(&targeted, generator(), property);
     assert_eq!(again.failure.as_ref().unwrap().original, failure.original, "deterministic");

@@ -10,7 +10,7 @@
 //!
 //! **Determinism contract.** A generator must be a pure function of the
 //! decisions it draws from its `Source` (and of the size). That is what
-//! makes a failure reproducible from its seed and iteration alone.
+//! makes a drawn input reproducible from its seed and iteration alone.
 //!
 //! `Source` implements [`RngCore`], so any distribution built on the `rand`
 //! traits can draw from it as well.

@@ -31,29 +31,32 @@ where
     R: Testable,
     P: FnMut(G::Value) -> R,
 {
-    /// Whether the run still wants inputs: none of the stopping rules has
-    /// fired. The rules, in order: the number of tests reached
-    /// [`Config::tests`](crate::Config::tests); the time budget
-    /// ([`Config::budget_ms`](crate::Config::budget_ms)) ran out (a run
-    /// that has tried no input yet is let on once); the timeout
-    /// ([`Config::timeout_ms`](crate::Config::timeout_ms)) elapsed; more
-    /// inputs were discarded than
-    /// [`Config::max_discard_ratio`](crate::Config::max_discard_ratio)
-    /// allows; the property failed, or the generator panicked. A rule that
-    /// fired is reflected in the report.
+    /// Whether the search should continue. Unless a failure or generator
+    /// panic has already stopped the run, the first call tests the
+    /// [remembered inputs](Self::remembered), even if
+    /// [`Config::tests`](crate::Config::tests) is zero.
     ///
-    /// With [`Config::failures`](crate::Config::failures) above 1, a
-    /// failure kept by [`test`](Self::test) is first shrunk, remembered and
-    /// recorded, and the run stops only once that many distinct failures
-    /// are found or another rule fires. Failing inputs then count as tests.
+    /// After replay, the run checks the test limit, the
+    /// [time budget](crate::Config::budget_ms), the
+    /// [timeout](crate::Config::timeout_ms) and the
+    /// [discard limit](crate::Config::max_discard_ratio), in that order.
+    /// The time budget allows at least one search iteration.
+    ///
+    /// With [`Config::failures`](crate::Config::failures) above 1, this
+    /// method first shrinks, saves and records any new failure from
+    /// [`test`](Self::test). These failures count toward the test limit.
+    /// The run stops once it has found the requested number of distinct failures.
     pub fn wants_more(&mut self) -> bool {
-        if !self.carry_on() || self.report.status != Status::Passed {
-            return false;
-        }
-        if self.report.tests + self.failed >= self.config.tests {
+        if !self.searching() || self.report.tests + self.failed >= self.config.tests {
             return false;
         }
         !self.over_budget() && !self.timed_out_or_gave_up(self.report.discarded, self.config.tests)
+    }
+
+    /// Settle pending failures before replay so an earlier failure or abort
+    /// can stop the search without running the property again.
+    pub(crate) fn searching(&mut self) -> bool {
+        self.carry_on() && self.report.status == Status::Passed && !self.remembered()
     }
 
     /// The time budget and the timeout, shared by the random phase and the
@@ -134,9 +137,11 @@ where
         let guided = self.guided();
         let by_score = tested.score.is_some_and(|s| self.pool.improves(s));
         if by_score {
+            self.note_seed(&value);
             self.pool.add(value, tested.score.unwrap_or(0.0));
             true
         } else if tested.novel() && guided {
+            self.note_seed(&value);
             self.pool.add_forced(value, tested.score.unwrap_or(0.0));
             true
         } else {
@@ -146,6 +151,7 @@ where
 
     /// Keep an input as a seed with `score`, whatever the pool's threshold.
     pub fn keep_always(&mut self, value: G::Value, score: f64) {
+        self.note_seed(&value);
         self.pool.add_forced(value, score);
     }
 
