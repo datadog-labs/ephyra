@@ -65,14 +65,14 @@ Oracles that find bugs, roughly in order of effort:
 
 Run properties through ephyra's runner: `#[ephyra::test]`, `check`, or a
 `Run` loop when you need your own search (API.md, "Your own loop"). The
-runner gives you shrinking, exact replay (`EPHYRA_REPLAY`), remembered
+runner gives you shrinking, seed replay for generated inputs, remembered
 regressions and reports; a hand-written loop with its own minimizer loses
 all of them.
 
 To find many bugs in one long run instead of stopping at the first, set
 `Config::failures(n)` (or `EPHYRA_FAILURES=n`): the run goes on until it has
 `n` distinct failures or its tests or time run out, shrinks each one and
-reports each with its own replay line. Failures are told apart by where the
+reports how to reproduce each one. Failures are told apart by where the
 property panicked; name them yourself with
 `ephyra::signature("display not reparsable: SHOW")` inside the property, or
 with `Config::signature`, when one assertion covers many causes.
@@ -85,13 +85,17 @@ functions and lines were never reached: that is where to aim next. From a
 separate test crate, set `EPHYRA_COVERAGE_FILTER=<crate under test>` (the
 default tracks the test crate itself), and check the report's `coverage:`
 line names that crate; `.ephyra/coverage/<property>.html` shows files and
-lines.
+lines. These counters belong to the test process. If the driver starts a
+child process or calls a server, collect coverage in that process with its
+own runtime tools before using uncovered lines to guide the generator.
 
 ## 5. When a property fails
 
-1. **Replay** it with the `EPHYRA_REPLAY` value the report prints, and put
-   the shrunk counterexample in a plain test that fails on the unmodified
-   code.
+1. **Reproduce** the failure with the command in the report. A replay
+   point regenerates the original input with the same generator and settings.
+   For a failure found by mutation, rerun the search with the reported seed
+   and the same configuration. Put the shrunk counterexample in a plain test
+   that fails on the unmodified code.
 2. **Triage** it:
 
    | Verdict | Signs | Action |
