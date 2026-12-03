@@ -24,7 +24,10 @@ mod check;
 use std::{
     cell::Cell,
     collections::HashSet,
-    fmt::Debug,
+    fmt::{
+        self,
+        Debug,
+    },
     ops::ControlFlow,
 };
 
@@ -37,11 +40,16 @@ use crate::{
     Config,
     Gen,
     Report,
+    Run,
     Source,
     TestResult,
     check,
     classify,
     gens::BoxGen,
+    hooks::{
+        ShrinkFlow,
+        ShrinkVisitor,
+    },
     runner::{
         SAMPLE_CHARS,
         cap,
@@ -134,10 +142,10 @@ where
     })
 }
 
-/// Every mutant of every generated value satisfies `support`. Mutation
-/// randomness derives from [`Config::seed`] so the run is reproducible. A
-/// health warning notes a mutator that returns an identical value
-/// for most inputs.
+/// Check one mutant of each generated value in `support`. The mutator uses
+/// [`Config::max_size`] and [`Config::filter_max_attempts`]. Shrinking and
+/// replay reuse the mutation seed drawn after the original value. A health
+/// warning flags a mutator that returns its input most of the time.
 pub fn check_mutator<G>(
     config: &Config,
     generator: G,
@@ -149,25 +157,25 @@ where
 {
     let shared = BoxGen::new(generator);
     let hooks = shared.clone();
-    let base = config.seed.unwrap_or(0);
-    let max_size = config.max_size;
-    let counter = Cell::new(0u64);
     let config = authored_by(config, &support);
-    let mut report = check(&config, shared, move |value| {
-        // As in check_shrinker: a value outside the support is no test of the mutator (#113).
-        if !support(&value) {
-            return TestResult::discard("outside the support");
+    let run = Run::with_property(&config, Cases(shared), |config| {
+        let max_size = config.max_size;
+        let attempts = config.filter_max_attempts;
+        move |case: Case<G::Value>| {
+            // A shrink candidate outside the support cannot be a counterexample (#113).
+            if !support(&case.value) {
+                return TestResult::discard("outside the support");
+            }
+            let source = case.source(0, max_size, attempts);
+            let mutant = match mutant(&case.value, &hooks, &mut |v| outside(&support, v), source) {
+                Ok(mutant) => mutant,
+                Err(problem) => return TestResult::fail(problem),
+            };
+            classify(format!("{mutant:?}") == format!("{case:?}"), "mutant identical to parent");
+            TestResult::Pass
         }
-        let index = counter.get();
-        counter.set(index + 1);
-        let source = Source::new(mix(base, index), max_size);
-        let mutant = match mutant(&value, &hooks, &mut |v| outside(&support, v), source) {
-            Ok(mutant) => mutant,
-            Err(problem) => return TestResult::fail(problem),
-        };
-        classify(format!("{mutant:?}") == format!("{value:?}"), "mutant identical to parent");
-        TestResult::Pass
     });
+    let mut report = run.search();
     let inert = report.labels.get("mutant identical to parent").copied().unwrap_or(0);
     if report.tests >= 20 && inert * 2 > report.tests {
         report.warn(
@@ -176,6 +184,54 @@ where
         );
     }
     report
+}
+
+/// Keep the mutation seed and draw size with the input. Reports and saved
+/// regressions still render the input alone.
+#[derive(Clone)]
+struct Case<T> {
+    value: T,
+    seed: u64,
+    size: usize,
+}
+
+impl<T> Case<T> {
+    fn new(value: T, g: &mut Source) -> Self {
+        Case { value, seed: g.int(..), size: g.size() }
+    }
+
+    fn source(&self, index: u64, size: usize, attempts: usize) -> Source {
+        Source::new(mix(self.seed, index), size).with_filter_max_attempts(attempts)
+    }
+}
+
+impl<T: Debug> Debug for Case<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(f)
+    }
+}
+
+/// Drawing the seed last preserves the value at each replay point.
+struct Cases<G>(G);
+
+impl<G: Gen> Gen for Cases<G> {
+    type Value = Case<G::Value>;
+
+    fn generate(&self, g: &mut Source) -> Self::Value {
+        Case::new(self.0.generate(g), g)
+    }
+
+    fn shrink(
+        &self,
+        case: &Self::Value,
+        visitor: &mut ShrinkVisitor<'_, Self::Value>,
+    ) -> ShrinkFlow {
+        self.0.shrink(&case.value, &mut |value| visitor(Case { value, ..*case }))
+    }
+
+    fn mutate(&self, case: &Self::Value, g: &mut Source) -> Self::Value {
+        Case::new(self.0.mutate(&case.value, g), g)
+    }
 }
 
 /// `None` for a value inside `support`, the reason otherwise.

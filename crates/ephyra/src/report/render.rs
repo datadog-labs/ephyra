@@ -18,17 +18,17 @@ use super::{
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let budget_note = if self.stopped_by_budget { " (time budget reached)" } else { "" };
         match self.status {
             Status::Passed => {
                 writeln!(
                     f,
-                    "ephyra: ok, {} tests passed ({} distinct, {} discarded) in {}, seed {}{}",
+                    "ephyra: ok, {} tests passed ({} distinct, {} discarded) in {}, seed {}{budget_note}",
                     self.tests,
                     self.unique_tests,
                     self.discarded,
                     millis(self.duration),
-                    self.seed,
-                    if self.stopped_by_budget { " (stopped by the time budget)" } else { "" }
+                    self.seed
                 )?;
             },
             Status::Failed => {
@@ -109,11 +109,8 @@ impl fmt::Display for Report {
             Status::GaveUp => {
                 writeln!(
                     f,
-                    "ephyra: GAVE UP after {} discarded inputs ({} tests passed), seed {}{}",
-                    self.discarded,
-                    self.tests,
-                    self.seed,
-                    if self.stopped_by_budget { " (stopped by the time budget)" } else { "" }
+                    "ephyra: GAVE UP after {} discarded inputs ({} tests passed), seed {}{budget_note}",
+                    self.discarded, self.tests, self.seed
                 )?;
             },
             Status::TimedOut => {

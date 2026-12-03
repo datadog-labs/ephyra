@@ -83,7 +83,7 @@ fn a_run_whose_every_input_is_discarded_does_not_pass() {
         assert!(report.tests == 0 && report.discarded > 0, "{report}");
         assert!(report.to_string().contains("(0 tests passed)"), "{report}");
     }
-    assert!(by_property.to_string().contains("stopped by the time budget"), "{by_property}");
+    assert!(by_property.to_string().contains("(time budget reached)"), "{by_property}");
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn shipped_loops_stop_at_the_time_limits() {
             assert_eq!(report.status, Status::Passed, "{report}");
             assert_eq!(report.stopped_by_budget, fuel > 1, "{report}");
             assert_eq!(report.tests, fuel.min(1), "{report}");
-            assert_eq!(report.to_string().contains("(stopped by the time budget)"), fuel > 1);
+            assert_eq!(report.to_string().contains("(time budget reached)"), fuel > 1);
         }
         for report in slow_loops(&cfg().timeout(limit), fuel) {
             assert_eq!(report.status, if fuel == 0 { Status::Passed } else { Status::TimedOut });

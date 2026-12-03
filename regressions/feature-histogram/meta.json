@@ -1,0 +1,26 @@
+{
+ "id": "feature-histogram",
+ "title": "Feature histograms hang or miscount values",
+ "class": "report-histogram",
+ "symptom": "non-termination",
+ "issue": 56,
+ "cause": "Adding 1 to a large integer can leave it unchanged. The span can overflow, and rounding can put buckets past the maximum or leave gaps and overlaps. The injected loop stops after eight buckets so a stall produces duplicates without exhausting memory.",
+ "reported_by": "Doğaç Eldenk, found with Ephyra",
+ "fixed_by": "Bruno Volpato, #78",
+ "oracles": [
+  {
+   "target": "test:report_contract",
+   "name": "what_a_report_says_is_true"
+  }
+ ],
+ "regression": [
+  {
+   "target": "lib",
+   "name": "report::tests::histograms_of_rounded_and_extreme_values"
+  },
+  {
+   "target": "lib",
+   "name": "report::tests::histograms_count_every_value_once"
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+diff --git a/crates/ephyra/src/report/mod.rs b/crates/ephyra/src/report/mod.rs
+--- a/crates/ephyra/src/report/mod.rs
++++ b/crates/ephyra/src/report/mod.rs
+@@ -634,13 +634,11 @@
+         let min = values[0];
+         let max = values[values.len() - 1];
+         let sum = values.iter().sum::<f64>();
+-        // Rounding can put the mean outside the range, even of equal values.
+         let mean = if sum.is_finite() {
+             sum / count as f64
+         } else {
+-            values.iter().map(|v| v / count as f64).sum::<f64>()
+-        }
+-        .clamp(min, max);
++            values.iter().map(|v| v / count as f64).sum::<f64>().clamp(min, max)
++        };
+         let median = values[values.len() / 2];
+         let p90 = values[(values.len() * 9 / 10).min(values.len() - 1)];
+         let integral = values.iter().all(|v| v.fract() == 0.0);

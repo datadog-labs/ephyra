@@ -17,8 +17,11 @@ use std::{
     time::Duration,
 };
 
+mod notice;
 mod render;
 
+#[doc(hidden)]
+pub use self::notice::__print_passed;
 #[cfg(feature = "coverage")]
 pub(crate) use self::render::joined;
 use crate::config::ReplayPoint;
@@ -33,10 +36,9 @@ pub enum Status {
     Passed,
     /// A counterexample was found. See [`Report::failure`].
     Failed,
-    /// Too many inputs were discarded (see
-    /// [`Config::max_discard_ratio`](crate::Config::max_discard_ratio)), or
-    /// the run ended with discarded inputs, or a discarded replay point,
-    /// and no passing test.
+    /// The search exceeded the [discard limit](crate::Config::max_discard_ratio).
+    /// An otherwise passing run also gives up if it recorded no passing tests
+    /// and discarded a search input or the explicit replay point.
     GaveUp,
     /// The run exceeded [`Config::timeout_ms`](crate::Config::timeout_ms).
     TimedOut,
@@ -526,11 +528,18 @@ impl Report {
 
     /// Panic with the rendered report unless the property held. Use this at
     /// the end of a `#[test]`.
+    ///
+    /// On success, write selected warnings directly to standard error. These
+    /// include ignored settings, stale regressions, unmet `cover` conditions,
+    /// and replay points that did not reproduce a failure. Warnings shared
+    /// across properties appear once per process. To see the full report of
+    /// a passing run, print it separately.
     #[track_caller]
     pub fn assert_passed(&self) {
         if !self.passed() {
             panic!("{self}");
         }
+        notice::show(self);
     }
 
     /// Render the report as pretty-printed JSON.
@@ -584,13 +593,13 @@ impl Series {
     }
 }
 
-/// One bar of a feature histogram: values in `from..=to`.
+/// One bucket of a feature histogram.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct Bucket {
     /// Lower bound, inclusive.
     pub from: f64,
-    /// Upper bound, inclusive.
+    /// Upper bound, inclusive unless the next bucket starts here.
     pub to: f64,
     /// Values in the bucket.
     pub count: u64,
@@ -624,32 +633,41 @@ impl FeatureSummary {
         let count = values.len() as u64;
         let min = values[0];
         let max = values[values.len() - 1];
-        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let sum = values.iter().sum::<f64>();
+        // Rounding can put the mean outside the range, even of equal values.
+        let mean = if sum.is_finite() {
+            sum / count as f64
+        } else {
+            values.iter().map(|v| v / count as f64).sum::<f64>()
+        }
+        .clamp(min, max);
         let median = values[values.len() / 2];
         let p90 = values[(values.len() * 9 / 10).min(values.len() - 1)];
         let integral = values.iter().all(|v| v.fract() == 0.0);
-        let mut histogram = Vec::new();
-        if integral && max - min < 8.0 {
-            let mut at = min;
-            while at <= max {
-                let n = values.iter().filter(|&&v| v == at).count() as u64;
-                histogram.push(Bucket { from: at, to: at, count: n });
-                at += 1.0;
-            }
-        } else if max > min {
-            let width = if integral { ((max - min + 1.0) / 8.0).ceil() } else { (max - min) / 8.0 };
-            for i in 0..8 {
-                let from = min + width * i as f64;
-                let to = if integral { from + width - 1.0 } else { from + width };
-                let last = i == 7;
-                let n = values
-                    .iter()
-                    .filter(|&&v| v >= from && (v < from + width || (last && v <= max)))
-                    .count() as u64;
-                histogram.push(Bucket { from, to: to.min(max), count: n });
-            }
-        } else {
-            histogram.push(Bucket { from: min, to: max, count });
+        // If the span overflows, compute the bucket starts at half scale.
+        let scale = if (max - min).is_finite() { 1.0 } else { 0.5 };
+        let span = max * scale - min * scale;
+        let width = if integral { ((span + 1.0) / 8.0).ceil() } else { span / 8.0 };
+        // Fewer than eight when whole buckets reach `max` earlier, or when
+        // rounding puts several starts on the same number.
+        let mut starts: Vec<f64> = (0..8)
+            .map(|i| (min * scale + width * i as f64) / scale)
+            .filter(|&start| start <= max)
+            .collect();
+        starts.dedup();
+        let mut rest = &values[..];
+        let mut histogram = Vec::with_capacity(starts.len());
+        for (i, &from) in starts.iter().enumerate() {
+            let (to, n) = match starts.get(i + 1) {
+                Some(&next) => {
+                    // At large magnitudes, `next - 1.0` can round back to `next`.
+                    let to = if integral { (next - 1.0).min(next.next_down()) } else { next };
+                    (to, rest.partition_point(|&v| v < next))
+                },
+                None => (max, rest.len()),
+            };
+            histogram.push(Bucket { from, to, count: n as u64 });
+            rest = &rest[n..];
         }
         FeatureSummary { count, min, max, mean, median, p90, histogram }
     }
@@ -744,4 +762,108 @@ pub struct Sample {
     pub size: usize,
     /// Its iteration number.
     pub iteration: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        crate::{
+            Config,
+            check,
+            gens::{
+                self,
+                BoxGen,
+                GenExt,
+            },
+        },
+    };
+
+    /// `(from, to, count)` of each bucket.
+    fn histogram(values: &[f64]) -> Vec<(f64, f64, u64)> {
+        let summary = FeatureSummary::of(values.to_vec());
+        summary.histogram.iter().map(|b| (b.from, b.to, b.count)).collect()
+    }
+
+    #[test]
+    fn the_mean_of_equal_values_is_that_value() {
+        // 31 copies of this value sum to more than 31 times it.
+        let v = 0.4592843653012131;
+        let summary = FeatureSummary::of(vec![v; 31]);
+        assert_eq!((summary.min, summary.mean, summary.max), (v, v, v));
+    }
+
+    #[test]
+    fn histograms_of_rounded_and_extreme_values() {
+        assert_eq!(
+            histogram(&[0.0, 19.0, 5.0]),
+            [
+                (0.0, 2.0, 1),
+                (3.0, 5.0, 1),
+                (6.0, 8.0, 0),
+                (9.0, 11.0, 0),
+                (12.0, 14.0, 0),
+                (15.0, 17.0, 0),
+                (18.0, 19.0, 1)
+            ]
+        );
+        // 0.3 is below the rounded start of the bucket after 0.25.
+        let close = histogram(&[0.0, 0.3, 0.4]);
+        assert_eq!((close[0].2, close[5].2, close[7].2), (1, 1, 1), "{close:?}");
+        let wide = histogram(&[-f64::MAX, 5e307]);
+        assert_eq!((wide.len(), wide[0].2, wide[7].2), (8, 1, 1), "{wide:?}");
+        assert_eq!(FeatureSummary::of(vec![f64::MAX; 3]).mean, f64::MAX);
+        assert_eq!(FeatureSummary::of(vec![f64::MAX, f64::MAX / 2.0]).mean, f64::MAX * 0.75);
+        // Above 2^53 an `f64` holds only even integers.
+        let exact = 2f64.powi(53);
+        assert_eq!(histogram(&[exact, exact]), [(exact, exact, 2)]);
+        assert_eq!(
+            histogram(&[exact + 2.0, exact - 1.0]),
+            [(exact - 1.0, exact - 1.0, 1), (exact, exact, 0), (exact + 2.0, exact + 2.0, 1)]
+        );
+    }
+
+    #[test]
+    fn histograms_count_every_value_once() {
+        let centers = vec![0.0, 0.1, -(2f64.powi(53)), 1e16, f64::MAX, f64::MIN];
+        let center = gens::one_of(vec![
+            BoxGen::new(gens::pick_from(centers)),
+            BoxGen::new(gens::f64_bits()),
+        ]);
+        let scale = gens::pick_from(vec![1.0, 0.01, 5e-324, 1e14, 1e307]);
+        let offset = gens::one_of(vec![
+            BoxGen::new(gens::int(-20i32..=20).map(f64::from)),
+            BoxGen::new(gens::f64()),
+            BoxGen::new(gens::f64_bits()),
+        ]);
+        let mut config = Config::default().seed(1).no_regressions();
+        config.coverage.enabled = false;
+        let report =
+            check(&config, (center, scale, gens::vec(offset)), |(center, scale, offsets)| {
+                let values = offsets.iter().map(|offset| center + scale * offset);
+                let values: Vec<f64> = values.filter(|v| v.is_finite()).collect();
+                if values.is_empty() {
+                    return;
+                }
+                let FeatureSummary { min, max, mean, histogram, .. } =
+                    FeatureSummary::of(values.clone());
+                assert!(mean.is_finite());
+                assert!((1..=8).contains(&histogram.len()), "{histogram:?}");
+                let integral = values.iter().all(|v| v.fract() == 0.0);
+                for (i, bucket) in histogram.iter().enumerate() {
+                    let next = histogram.get(i + 1).map_or(f64::INFINITY, |next| next.from);
+                    assert!(bucket.from <= bucket.to && bucket.from < next, "{histogram:?}");
+                    if integral {
+                        assert!(bucket.to < next, "{histogram:?}");
+                    } else {
+                        assert_eq!(bucket.to, next.min(max), "{histogram:?}");
+                    }
+                    let inside = values.iter().filter(|&&v| bucket.from <= v && v < next);
+                    assert!(inside.clone().all(|&v| v <= bucket.to), "{histogram:?}");
+                    assert_eq!(inside.count() as u64, bucket.count, "{histogram:?}");
+                }
+                assert_eq!((histogram[0].from, histogram[histogram.len() - 1].to), (min, max));
+            });
+        assert!(report.passed(), "{report}");
+    }
 }

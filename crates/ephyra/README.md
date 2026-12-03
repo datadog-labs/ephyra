@@ -33,6 +33,8 @@ ephyra: FAILED, property returned false
   remembered in .ephyra/regressions/insertion_sort.jsonl
 ```
 
+Use `cargo test -- --show-output` to see the full report of a passing `#[ephyra::test]`. Even without this flag, the test warns on standard error about ignored settings, stale regressions, unmet `cover` conditions, and replay points that did not reproduce a failure.
+
 ## The idea
 
 Most property-testing libraries hide shrinking inside the generator so that

@@ -178,6 +178,7 @@ pub use {
     },
 };
 
+pub use report::__print_passed;
 #[doc(hidden)]
 pub use runner::returned as __search;
 #[doc(hidden)]
