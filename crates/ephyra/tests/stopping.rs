@@ -83,7 +83,10 @@ fn a_run_whose_every_input_is_discarded_does_not_pass() {
         assert!(report.tests == 0 && report.discarded > 0, "{report}");
         assert!(report.to_string().contains("(0 tests passed)"), "{report}");
     }
-    assert!(by_property.to_string().contains("stopped by the time budget"), "{by_property}");
+    assert!(
+        by_property.to_string().contains("random phase stopped by the time budget"),
+        "{by_property}"
+    );
 }
 
 #[test]
