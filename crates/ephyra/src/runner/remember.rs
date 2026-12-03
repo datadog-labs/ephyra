@@ -103,18 +103,67 @@ where
     R: Testable,
     P: FnMut(G::Value) -> R,
 {
-    /// Test the remembered inputs first: the replay point
-    /// ([`Config::replay`](crate::Config::replay), `EPHYRA_REPLAY`) and the
-    /// property's stored regressions. Neither counts as a test. Returns
-    /// whether one failed, in which case the loop should stop and
-    /// [`finish`](Self::finish) reports it.
+    /// Test the replay point ([`Config::replay`](crate::Config::replay) or
+    /// `EPHYRA_REPLAY`), then the property's stored regressions. Neither
+    /// counts toward the test limit. If this returns `true`, stop the
+    /// search and call [`finish`](Self::finish) to report the failure.
     ///
-    /// With [`Config::failures`](crate::Config::failures) above 1, every
-    /// stored regression is replayed and each failing one is kept like a
-    /// failure [`test`](Self::test) found; `true` then means the replay
-    /// point failed or that many distinct failures are already known, and
-    /// on `false` the search goes on for the rest.
+    /// Unless the run has already stopped, the first [`wants_more`](Self::wants_more)
+    /// or the first iteration of a [search loop](crate::loops) calls this
+    /// automatically. Later calls return the same result without repeating
+    /// the replay. If your loop uses neither, call this before testing inputs.
+    ///
+    /// A failing replay point always stops the search. Failing stored
+    /// regressions count toward [`Config::failures`](crate::Config::failures).
+    /// If fewer distinct failures are known than requested, the search can
+    /// continue.
     pub fn remembered(&mut self) -> bool {
+        if let Some(failed) = self.remembered {
+            return failed;
+        }
+        let failed = self.test_remembered();
+        self.remembered = Some(failed);
+        failed
+    }
+
+    /// Warn about remembered inputs when no step of the loop tested them.
+    pub(super) fn warn_untested(&mut self) {
+        if self.remembered.is_some() {
+            return;
+        }
+        const HINT: &str = "Call `remembered` at the start of the loop.";
+        if let Some(point) = self.config.replay {
+            self.report.warn("replay", format!("Replay point {point} was not tested. {HINT}"));
+        }
+        #[cfg(feature = "json")]
+        if self.config.regressions.replay {
+            let dir = &self.config.regressions.dir;
+            let stored = self.stored().len();
+            if stored > 0 {
+                let file = crate::regressions::path_for(dir, &self.report.name);
+                self.report.warn(
+                    "regressions",
+                    format!(
+                        "The run skipped {stored} stored input(s) in {}. {HINT}",
+                        file.display()
+                    ),
+                );
+            }
+        }
+    }
+
+    /// The stored regressions, without those that this run appended.
+    #[cfg(feature = "json")]
+    fn stored(&self) -> Vec<crate::regressions::Entry> {
+        let mut entries = crate::regressions::load(&self.config.regressions.dir, &self.report.name);
+        entries.retain(|entry| {
+            !self.appended.contains(&ReplayPoint { seed: entry.seed, iteration: entry.iteration })
+        });
+        entries
+    }
+
+    /// [`remembered`](Self::remembered), the first time.
+    fn test_remembered(&mut self) -> bool {
         if let Some(point) = self.config.replay {
             let origin = crate::report::Origin::Replay;
             let (failed, discarded) = match self.generate(point, origin) {
@@ -156,7 +205,7 @@ where
 
         #[cfg(feature = "json")]
         if self.config.regressions.replay {
-            let entries = crate::regressions::load(&self.config.regressions.dir, &self.report.name);
+            let entries = self.stored();
             if !entries.is_empty() {
                 self.report.regressions.file = Some(crate::regressions::path_for(
                     &self.config.regressions.dir,
@@ -365,6 +414,9 @@ where
             Ok((path, appended)) => {
                 self.report.regressions.file = Some(path);
                 self.report.regressions.saved |= appended;
+                if appended && self.remembered.is_none() {
+                    self.appended.insert(point);
+                }
             },
             Err(e) => {
                 self.report.warn(

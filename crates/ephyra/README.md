@@ -147,9 +147,12 @@ that do not apply.
 
 `check` is a loop over public steps, and the steps are yours to arrange.
 A `Run` applies the configuration, owns the seed and the report, and offers
-`draw`, `test`, `keep`, `pool_pick`, `mutate` and `wants_more`; `finish`
+`draw`, `test`, `keep`, `pool_pick`, `mutate` and `wants_more`. `finish`
 shrinks the first failure, localizes it, remembers it and writes the
-report. The `Run` documentation spells out each step, and
+report. The first call to `wants_more` or the first iteration of a built-in
+search loop tests the `EPHYRA_REPLAY` input and stored regressions. If your
+loop uses neither, call `remembered` before testing inputs. The `Run`
+documentation spells out each step, and
 [`examples/custom_loop.rs`](https://github.com/datadog-labs/ephyra/blob/main/crates/ephyra/examples/custom_loop.rs)
 replaces the built-in targeted phase with a hill-climb.
 
