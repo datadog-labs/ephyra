@@ -57,9 +57,9 @@ minute, and their correctness is a property the library checks for you.
 - **Everything is reproducible.** A generated failure is `seed:iteration`;
   `EPHYRA_REPLAY` regenerates it without searching, as long as the
   generator and its settings are unchanged. A failure found by mutation
-  reproduces from the run's seed. Generated failures are remembered in a
-  regressions file that is replayed first next time and flags entries
-  whose generator has changed.
+  reproduces from the run's seed. Failures are remembered in a regressions
+  file, those found by mutation with the mutations that made them, which is
+  replayed first next time and flags entries whose generator has changed.
 - **Everything is configurable and machine-readable.** Every setting is a
   `Config` field, a `EPHYRA_*` variable, or a JSON file, and `Report`
   is JSON as well as text.
@@ -152,6 +152,8 @@ shrinks the first failure, localizes it, remembers it and writes the
 report. The `Run` documentation spells out each step, and
 [`examples/custom_loop.rs`](https://github.com/datadog-labs/ephyra/blob/main/crates/ephyra/examples/custom_loop.rs)
 replaces the built-in targeted phase with a hill-climb.
+
+If you create the `Run` yourself, call `run.remembered()` first. If it returns `true`, skip the search and call `run.finish()`. To save failures found by mutation, keep each parent with `keep` or `keep_always` before testing another input. The loops in `ephyra::loops` track their own seeds.
 
 Shrinking is a step as well. `run.shrink()` runs the built-in driver on
 the failure whenever the loop likes, and `run.reproduces(&candidate)`
@@ -254,12 +256,12 @@ report.assert_passed();
 
 Each new signature is shrunk while keeping its signature (a candidate that
 fails some other way is rejected), localized when it is the first and
-coverage is on, and remembered in the regressions file if it has a replay
-point and reproduced when rerun. Later failures with a signature already seen are
-only counted. The report keeps `failure` as the first one and lists all of
-them in `failures` (the JSON field of the same name); the text report adds
-a short block per further failure with its signature, counterexample,
-count and reproduction instructions.
+coverage is on, and remembered in the regressions file if it reproduced when
+rerun (one found by mutation, if its mutations rebuild it). Later failures
+with a signature already seen are only counted. The report keeps `failure`
+as the first one and lists all of them in `failures` (the JSON field of the
+same name); the text report adds a short block per further failure with its
+signature, counterexample, count and reproduction instructions.
 
 A loop written by hand collects failures the same way:
 `test` keeps the first failure of each new signature and the next

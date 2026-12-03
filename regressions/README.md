@@ -42,6 +42,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`discarded-regression-counts-as-replayed`](discarded-regression-counts-as-replayed) | | replay-fidelity | (review of #146) | |
 | [`save-glues-onto-a-line-without-newline`](save-glues-onto-a-line-without-newline) | #59 | replay-durability | Doğaç Eldenk | |
 | [`a-bad-line-drops-the-file`](a-bad-line-drops-the-file) | #59 | replay-durability | Doğaç Eldenk | |
+| [`mutation-failure-not-saved`](mutation-failure-not-saved) | | replay-fidelity | Bruno Volpato | Bruno Volpato (#74) |
 | [`result-ok-value-ignored`](result-ok-value-ignored) | | verdict-return-value | (described in #63) | Bruno Volpato (#63) |
 | [`run-of-discards-passes`](run-of-discards-passes) | | verdict-evidence | (described in #65) | Bruno Volpato (#65) |
 | [`panic-after-discard-aborts`](panic-after-discard-aborts) | | verdict-discard | (described in #76) | Bruno Volpato (#76) |

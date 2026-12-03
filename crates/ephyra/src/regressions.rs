@@ -3,14 +3,15 @@
 
 //! The regressions file: failing inputs remembered across runs.
 //!
-//! When a property fails in the random phase, where the input came from is
-//! appended to `<dir>/<name>.jsonl` (one JSON object per line: name, seed,
-//! iteration, the input's `Debug` rendering, the shrunk rendering, creation
-//! time). The next run of the same property regenerates every stored input
-//! before random testing. If the rendering varies between draws, the runner
-//! can match whole hash collection entries in a different order. It reports
-//! unmatched or discarded inputs as stale. Commit the directory to share
-//! saved failures.
+//! The runner saves each reproducible failure as an [`Entry`] in
+//! `<dir>/<name>.jsonl` (one JSON object per line: name, seed, iteration,
+//! the mutations that made it from that draw, if any, the input's `Debug`
+//! rendering, the shrunk rendering, creation time). The next run of the same
+//! property regenerates every stored input before random testing: the
+//! original draw, then the recorded mutations in order. If the rendering
+//! varies between draws, the runner can match whole hash collection entries
+//! in a different order. It reports unmatched or discarded inputs as stale.
+//! Commit the directory to share saved failures.
 //!
 //! The comparison uses only the saved text. If a reordered input passes,
 //! the runner warns that order may matter. Changes beyond the saved text's
@@ -43,8 +44,11 @@ pub struct Entry {
     pub seed: u64,
     /// Generation attempt within that run.
     pub iteration: u64,
-    /// `Debug` rendering of the input as generated, used to detect that the
-    /// generator has changed.
+    /// Mutation iterations in replay order. Empty if the original draw failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mutations: Vec<u64>,
+    /// `Debug` rendering of the failing input before shrinking. The runner
+    /// compares it with the regenerated input to detect stale entries.
     pub debug: String,
     /// `Debug` rendering of the shrunk input, for humans reading the file.
     pub shrunk: Option<String>,
@@ -61,7 +65,7 @@ impl Entry {
         shrunk: Option<String>,
     ) -> Self {
         let created = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        Entry { name: name.to_string(), seed, iteration, debug, shrunk, created }
+        Entry { name: name.to_string(), seed, iteration, mutations: vec![], debug, shrunk, created }
     }
 }
 
@@ -90,12 +94,14 @@ pub fn load(dir: &Path, name: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// Append `entry` unless an entry for the same seed and iteration is
-/// already stored. Returns the file's path and whether a line was appended.
+/// Append `entry` unless an entry for the same seed, iteration and mutations
+/// is already stored. Returns the file's path and whether a line was appended.
 pub fn save(dir: &Path, entry: &Entry) -> io::Result<(PathBuf, bool)> {
     let path = path_for(dir, &entry.name);
-    if load(dir, &entry.name).iter().any(|e| e.seed == entry.seed && e.iteration == entry.iteration)
-    {
+    let same = |e: &Entry| {
+        (e.seed, e.iteration) == (entry.seed, entry.iteration) && e.mutations == entry.mutations
+    };
+    if load(dir, &entry.name).iter().any(same) {
         return Ok((path, false));
     }
     fs::create_dir_all(dir)?;
@@ -142,10 +148,17 @@ mod tests {
         assert!(appended);
         assert!(!save(&dir, &entry).unwrap().1);
         save(&dir, &Entry::new("p", 8, 0, "[2]".into(), None)).unwrap();
+        let mutant = Entry { mutations: vec![5, 9], ..Entry::new("p", 7, 3, "[3]".into(), None) };
+        assert!(save(&dir, &mutant).unwrap().1, "another input than the one it comes from");
+        assert!(!save(&dir, &mutant).unwrap().1);
         let loaded = load(&dir, "p");
-        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.len(), 3);
         assert_eq!(loaded[0].iteration, 3);
         assert_eq!(loaded[1].seed, 8);
+        assert_eq!(loaded[2], mutant);
+        // Files without mutations are written and read as before.
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("mutations").count(), 1, "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 

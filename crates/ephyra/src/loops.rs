@@ -44,7 +44,9 @@
 //!     v.len() <= 100
 //! });
 //! let mut pool = loops::Heap::new();
-//! loops::target(&mut run, &mut pool, 400);
+//! if !run.remembered() {
+//!     loops::target(&mut run, &mut pool, 400);
+//! }
 //! let best = pool.best().map(|seed| seed.feedback.score);
 //! run.finish().assert_passed();
 //! assert!(best.is_some());
@@ -542,7 +544,10 @@ where
         .filter(|feedback| feedback.valid || pool.wants_invalid())
         .filter(|feedback| useful(pool, feedback));
     match invest {
-        Some(feedback) => pool.invest(input.value, feedback),
+        Some(feedback) => {
+            run.note_tested_seed();
+            pool.invest(input.value, feedback);
+        },
         None if mutated => pool.revise(),
         None => {},
     }
@@ -1154,7 +1159,7 @@ mod tests {
         assert_eq!(report.status, Status::Failed, "{report}");
         let failure = report.failure.as_ref().unwrap();
         assert_eq!(failure.counterexample().debug, "[3, 1, 2, 0, 3, 1]");
-        assert!(report.to_string().contains("found in the targeted phase"), "{report}");
+        assert!(report.to_string().contains("found by mutation"), "{report}");
     }
 
     #[test]

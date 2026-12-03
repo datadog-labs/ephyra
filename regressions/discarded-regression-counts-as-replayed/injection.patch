@@ -1,16 +1,16 @@
 diff --git a/crates/ephyra/src/runner/remember.rs b/crates/ephyra/src/runner/remember.rs
 --- a/crates/ephyra/src/runner/remember.rs
 +++ b/crates/ephyra/src/runner/remember.rs
-@@ -177,17 +177,6 @@ where
+@@ -214,17 +214,6 @@ where
                  input.value = value;
-                 let at = input.at("regression", self.report.seed);
+                 let at = input.at("regression");
                  let ran = self.run_property(input.value.clone(), at);
 -                if let Ok(crate::Outcome::Discard(reason)) = &ran.result {
 -                    self.report.regressions.stale += 1;
 -                    self.report.warn(
 -                        "regressions",
 -                        format!(
--                            "the property discarded stored input {point}: {reason}; \
+-                            "the property discarded {stored}: {reason}; \
 -                             it no longer tests the failure"
 -                        ),
 -                    );

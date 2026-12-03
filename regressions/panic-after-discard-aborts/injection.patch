@@ -29,8 +29,8 @@ index 34bb296..46d485a 100644
 +            (Err(info), _) => Err(Skipped::Panicked(info)),
 +            (Ok(_), Some(reason)) => Err(Skipped::Discarded(reason.to_string(), generate)),
              (Ok(value), None) => {
-                 Ok(Input { value, point: None, size, iteration, origin, generate })
-             },
+                 let (point, parent) = (None, None);
+                 Ok(Input { value, point, seed, parent, size, iteration, origin, generate })
 diff --git a/crates/ephyra/src/source.rs b/crates/ephyra/src/source.rs
 index 15db9bf..6ae9a88 100644
 --- a/crates/ephyra/src/source.rs
