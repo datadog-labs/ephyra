@@ -106,9 +106,11 @@ pub struct Config {
     /// Number of passing tests required before the property is considered
     /// to hold. Discarded inputs do not count. Default 10 000.
     pub tests: u64,
-    /// Stop the random phase after this many milliseconds even if fewer than
-    /// `tests` inputs have passed; the report says so. The run can try at
-    /// least one input, however short the budget. Default none.
+    /// Time budget in milliseconds for the random phase and the search
+    /// [`loops`](crate::loops) (`fuzz`, `target` and `perf_fuzz`). They share
+    /// the same budget, starting after coverage setup. Even a zero budget
+    /// allows the run to try one input. The report says if the budget
+    /// stopped the search early. Default none.
     pub budget_ms: Option<u64>,
     /// Seed for the run. `None` picks a fresh random seed; the seed actually
     /// used is always in the report.
@@ -117,11 +119,17 @@ pub struct Config {
     /// the size is `floor(log2(i + 1))`, capped here. This spends twice as
     /// many generation attempts at each successive size. Default 100.
     pub max_size: usize,
+    /// The random and targeted phases share this limit. The search
+    /// [`loops`](crate::loops) use fuel instead.
+    ///
     /// Give up once more than `max_discard_ratio * tests` inputs have been
-    /// discarded. A run that ends earlier, with discarded inputs and no
-    /// passing test, gives up too. Default 10.
+    /// discarded. A run that would otherwise pass with only discarded
+    /// inputs also gives up. Default 10.
     pub max_discard_ratio: f64,
-    /// Stop with `TimedOut` after this many milliseconds. Default none.
+    /// Run timeout in milliseconds, measured from the end of coverage setup.
+    /// The random and targeted phases check it between inputs. The search
+    /// [`loops`](crate::loops) also check it after the last iteration and
+    /// report `TimedOut` even if the budget has expired. Default none.
     pub timeout_ms: Option<u64>,
     /// Attempts a `filter` makes before discarding the input. Default 100.
     pub filter_max_attempts: usize,

@@ -50,8 +50,8 @@ A bug fix comes with two tests and a record:
    "a saved failure is replayed, for its own property only", catches four replay bugs
    (#46, #48 and two causes of #59); and
    [`crates/ephyra/tests/verdict_contract.rs`](crates/ephyra/tests/verdict_contract.rs),
-   "a run's verdict matches what its inputs did", catches five runner bugs (#42, #102
-   and three false passes or aborts); and
+   "a run's verdict matches what its inputs did", catches eight runner bugs (#42, #102,
+   three false passes or aborts, two broken time limits and an ignored search error); and
    [`crates/ephyra/tests/report_contract.rs`](crates/ephyra/tests/report_contract.rs),
    "what a failing report says is true", catches seven (#58, #97, #98, #100, #101, #113
    and a panic that escaped shrinking). Extend an existing

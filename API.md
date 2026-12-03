@@ -137,11 +137,14 @@ a failure, with its message and location.
 
 ## Running
 
+The run checks its time limits between inputs. Neither limit can interrupt
+a generator or property call.
+
 ```rust
 let config = Config::default()
     .tests(20_000)                           // passing tests to require
     .seed(7)                                 // a reproducible run
-    .budget(Duration::from_secs(600))        // stop the random phase early
+    .budget(Duration::from_secs(600))        // stop the random phase or a search loop early
     .name("decode_never_panics")             // the regressions file's name
     .no_regressions();                       // don't save or replay .ephyra/regressions
 let report = check(&config, generator, property);
@@ -162,6 +165,7 @@ Environment variables (no recompilation):
 | Variable | Effect |
 |---|---|
 | `EPHYRA_TESTS`, `EPHYRA_SEED`, `EPHYRA_BUDGET_MS`, `EPHYRA_MAX_SIZE` | The budget and the seed |
+| `EPHYRA_TIMEOUT_MS` | Set the run timeout in milliseconds |
 | `EPHYRA_REPLAY=seed:iteration` | Test that one input first; the report prints the line |
 | `EPHYRA_FAILURES=N` | Collect up to N distinct failures instead of stopping at the first |
 | `EPHYRA_SHRINK=0` | Report the original failing input |
@@ -238,6 +242,7 @@ Health warnings worth acting on (`report.health[i].kind`):
 | `slow_generation` | Generation dominates the time |
 | `config_env` | An `EPHYRA_*` variable has a bad value |
 | `replay_discarded` | The generator or the property discarded the `EPHYRA_REPLAY` input, so the replay tested nothing |
+| `search_error` | A custom search returned `Err`. An otherwise passing run is `Aborted`. |
 
 ## Your own loop: `Run`
 
@@ -282,7 +287,14 @@ take `(&mut run, &mut pool, fuel)`: `fuzz` (inputs reaching new coverage
 become seeds; plain random testing without coverage), `target` (seeds
 ranked by `target(score)`), `perf_fuzz` (toward slow inputs), and with the
 `coverage` feature `localize(&mut run, fuel, patience)`. `fuel` counts draws
-and mutations and ignores `Config::tests`; call `run.finish()` afterwards.
+and mutations; the search loops ignore `Config::tests` and the discard limit,
+but stop early at the time budget and the timeout. Call `run.finish()`
+afterwards.
+
+`fuzz`, `target` and `perf_fuzz` check both limits before each iteration
+and the timeout again when fuel runs out. If both limits expire, the
+timeout takes priority. After a failure, `localize` and `causality`
+use their own limits.
 
 Pools: `Fifo::new()`, `Fifo::with_energy(n)`, `Heap::new()`, `Filo`,
 `Singleton::new(policy)`, `DoubleQueue::new()`. Each seed gets 100 mutations

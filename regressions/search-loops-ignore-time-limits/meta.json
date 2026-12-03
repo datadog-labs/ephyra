@@ -1,0 +1,26 @@
+{
+ "id": "search-loops-ignore-time-limits",
+ "title": "A search loop can pass after the run times out",
+ "class": "verdict-time",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "The shipped search loops spent their fuel without checking the run's budget or timeout.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #67",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #67",
+ "oracles": [
+  {
+   "target": "test:verdict_contract",
+   "name": "a_runs_verdict_matches_what_its_inputs_did"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:stopping",
+   "name": "shipped_loops_stop_at_the_time_limits"
+  },
+  {
+   "target": "test:stopping",
+   "name": "shipped_loops_report_a_timeout_even_when_fuel_or_budget_runs_out"
+  }
+ ]
+}

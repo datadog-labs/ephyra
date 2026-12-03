@@ -53,24 +53,40 @@ where
         if self.report.tests + self.failed >= self.config.tests {
             return false;
         }
+        !self.over_budget() && !self.timed_out_or_gave_up(self.report.discarded, self.config.tests)
+    }
+
+    /// The time budget and the timeout, shared by the random phase and the
+    /// shipped loops. In a shipped loop an expired timeout takes priority.
+    pub(crate) fn out_of_time(&mut self) -> bool {
+        self.timed_out() || self.over_budget()
+    }
+
+    fn over_budget(&mut self) -> bool {
         // Even the shortest budget lets the loop try one input.
         if let Some(budget) = self.config.budget_ms.map(std::time::Duration::from_millis)
             && self.started.elapsed() > budget
             && (self.report.iterations > 0 || std::mem::replace(&mut self.overtime, true))
         {
             self.report.stopped_by_budget = true;
-            return false;
+            return true;
         }
-        !self.timed_out_or_gave_up(self.report.discarded, self.config.tests)
+        false
     }
 
-    /// The timeout and discard-limit stopping rules, shared by the random and
-    /// targeted phases: whether to stop, with the reason set as the status.
-    pub(super) fn timed_out_or_gave_up(&mut self, discarded: u64, tests: u64) -> bool {
+    pub(crate) fn timed_out(&mut self) -> bool {
         if let Some(timeout) = self.config.timeout_duration()
             && self.started.elapsed() > timeout
         {
             self.report.status = Status::TimedOut;
+            return true;
+        }
+        false
+    }
+
+    /// The random and targeted phases share the timeout and discard rules.
+    fn timed_out_or_gave_up(&mut self, discarded: u64, tests: u64) -> bool {
+        if self.timed_out() {
             return true;
         }
         let max_discards = (self.config.max_discard_ratio * tests as f64).max(0.0) as u64;

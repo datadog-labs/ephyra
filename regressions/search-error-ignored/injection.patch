@@ -1,0 +1,16 @@
+diff --git a/crates/ephyra/src/runner/returned.rs b/crates/ephyra/src/runner/returned.rs
+--- a/crates/ephyra/src/runner/returned.rs
++++ b/crates/ephyra/src/runner/returned.rs
+@@ -34,8 +34,10 @@ where
+     P: FnMut(G::Value) -> R,
+ {
+     let mut run = Run::new(config, generator, property);
+-    let error = if run.remembered() { None } else { search(&mut run) };
+-    run.finish_search(error)
++    if !run.remembered() {
++        let _ = search(&mut run);
++    }
++    run.finish()
+ }
+ 
+ /// The search's return value. Starting at `&&&Returned(value)`, method

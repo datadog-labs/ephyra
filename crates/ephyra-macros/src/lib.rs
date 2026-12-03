@@ -761,9 +761,11 @@ fn expand_arbitrary(input: DeriveInput) -> syn::Result<TokenStream2> {
 /// called with `&mut Run` after replaying remembered failures and is
 /// responsible for driving the run; for example,
 /// `|run| loops::fuzz(run, &mut loops::Fifo::new(), 1_000)`. Ephyra still
-/// owns final shrinking, regression storage and reporting. The function may
-/// return anything `Testable`. Other attributes (such as `#[ignore]`) are
-/// kept.
+/// owns final shrinking, regression storage and reporting. A search that
+/// returns `Err` fails the test. A property failure takes precedence over
+/// the search error. Other search return values are ignored. The property
+/// may return anything `Testable`. Other attributes (such as `#[ignore]`)
+/// are kept.
 ///
 /// With coverage on, an empty `Config::coverage.filter` becomes the
 /// package name (dashes as underscores), which covers the library when the
@@ -938,19 +940,19 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
 
     let report = if let Some(search) = search {
         quote! {
-            fn __ephyra_search<G, P, S, O>(run: &mut ::ephyra::Run<G, P>, search: S)
+            fn __ephyra_search<G, P, S, O>(run: &mut ::ephyra::Run<G, P>, search: S) -> O
             where
                 G: ::ephyra::Gen,
                 S: ::core::ops::FnOnce(&mut ::ephyra::Run<G, P>) -> O,
             {
-                let _ = search(run);
+                search(run)
             }
 
-            let mut __run = ::ephyra::Run::new(&__config, #generator, #property);
-            if !__run.remembered() {
-                __ephyra_search(&mut __run, #search);
-            }
-            __run.finish()
+            ::ephyra::__search::drive(&__config, #generator, #property, |__run| {
+                use ::ephyra::__search::SearchResult as _;
+                let __returned = __ephyra_search(__run, #search);
+                (&&&::ephyra::__search::Returned(__returned)).__ephyra_search_error()
+            })
         }
     } else {
         quote!(::ephyra::check(&__config, #generator, #property))

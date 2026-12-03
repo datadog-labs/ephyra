@@ -35,8 +35,22 @@ All notable changes to `ephyra` are documented here. The format follows
   `Ok(Err(..))` fail, `Ok(TestResult::Discard(..))` discards. It used to pass on
   every `Ok`. An `Ok` type that is no verdict no longer compiles. By Bruno
   Volpato (#63).
+- `Status::Aborted` also covers a custom search that returned an error, and
+  `report.abort` carries its message (see Fixed). By Bruno Volpato (#83).
 
 ### Fixed
+
+- The time budget and the timeout start after coverage setup, so a run that
+  waited for another run's coverage no longer stops before it tested what it
+  should, and `report.duration` no longer counts the wait. By Bruno Volpato
+  (#64).
+- `loops::fuzz`, `loops::target` and `loops::perf_fuzz` keep the time budget
+  and the timeout: they could run past both and pass. A timeout that expires
+  during the last iteration gives `TimedOut`. By Bruno Volpato (#67).
+- `#[ephyra::test(search = ...)]` fails the test when the search returns
+  `Err` (an otherwise passing run is `Aborted`, with a `search_error`
+  warning). The error was dropped, so a search that could not load its
+  corpus passed without testing anything. By Bruno Volpato (#83).
 
 - An explicit replay reports when the generator or property discarded the input
   (`replay point .. was discarded`, `report.replay.discarded`, a `replay_discarded`
