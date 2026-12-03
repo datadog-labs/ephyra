@@ -83,7 +83,8 @@ time budget (`EPHYRA_BUDGET_MS`). With the `coverage` feature
 (`RUSTFLAGS="-C instrument-coverage"`, one test thread), reports say which
 functions and lines were never reached: that is where to aim next. From a
 separate test crate, set `EPHYRA_COVERAGE_FILTER=<crate under test>` (the
-default tracks the test crate itself), and check the report's `coverage:`
+default tracks the test crate itself), use `cargo test -- --show-output` to see
+the report of a passing `#[ephyra::test]`, and check the report's `coverage:`
 line names that crate; `.ephyra/coverage/<property>.html` shows files and
 lines. These counters belong to the test process. If the driver starts a
 child process or calls a server, collect coverage in that process with its

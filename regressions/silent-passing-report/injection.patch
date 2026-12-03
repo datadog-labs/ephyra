@@ -1,0 +1,18 @@
+diff --git a/crates/ephyra/src/report/notice.rs b/crates/ephyra/src/report/notice.rs
+--- a/crates/ephyra/src/report/notice.rs
++++ b/crates/ephyra/src/report/notice.rs
+@@ -39,12 +39,8 @@
+
+ /// Print from this crate so that `#[ephyra::test]` works in `#![no_std]` crates.
+-pub fn __print_passed(report: &Report) {
+-    if report.passed() {
+-        print!("{report}");
+-    }
+-}
++pub fn __print_passed(_: &Report) {}
+
+ pub(super) fn show(report: &Report) {
+-    if report.health.is_empty() && report.replay.is_none() {
++    if report.passed() {
+         return;
+     }

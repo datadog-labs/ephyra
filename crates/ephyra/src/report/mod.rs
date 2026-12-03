@@ -17,8 +17,11 @@ use std::{
     time::Duration,
 };
 
+mod notice;
 mod render;
 
+#[doc(hidden)]
+pub use self::notice::__print_passed;
 #[cfg(feature = "coverage")]
 pub(crate) use self::render::joined;
 use crate::config::ReplayPoint;
@@ -526,11 +529,18 @@ impl Report {
 
     /// Panic with the rendered report unless the property held. Use this at
     /// the end of a `#[test]`.
+    ///
+    /// On success, write selected warnings directly to standard error. These
+    /// include ignored settings, stale regressions, unmet `cover` conditions,
+    /// and replay points that did not reproduce a failure. Warnings shared
+    /// across properties appear once per process. To see the full report of
+    /// a passing run, print it separately.
     #[track_caller]
     pub fn assert_passed(&self) {
         if !self.passed() {
             panic!("{self}");
         }
+        notice::show(self);
     }
 
     /// Render the report as pretty-printed JSON.

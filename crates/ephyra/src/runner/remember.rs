@@ -239,8 +239,8 @@ where
                     self.report.warn(
                         "regressions",
                         format!(
-                            "{stored} no longer matches the {source} (stored {}, regenerated {debug}); \
-                             delete the entry or rerun the property",
+                            "{stored} no longer matches the {source} (stored {}, regenerated {debug}). \
+                             If multiple checks share a name, give each a distinct Config::name",
                             entry.debug
                         ),
                     );

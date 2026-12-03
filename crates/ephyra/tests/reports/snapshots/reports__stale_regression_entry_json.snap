@@ -652,7 +652,7 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
   "health": [
     {
       "kind": "regressions",
-      "message": "stored input 1:0 no longer matches the generator (stored [999], regenerated []); delete the entry or rerun the property"
+      "message": "stored input 1:0 no longer matches the generator (stored [999], regenerated []). If multiple checks share a name, give each a distinct Config::name"
     }
   ]
 }

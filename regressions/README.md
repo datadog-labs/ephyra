@@ -69,6 +69,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`feature-histogram`](feature-histogram) | #56 | report-histogram | Doğaç Eldenk | Bruno Volpato (#78) |
 | [`config-file-resets-omitted-fields`](config-file-resets-omitted-fields) | #45 | config-precedence | Doğaç Eldenk | Bruno Volpato (#77) |
 | [`settings-before-config-ignored`](settings-before-config-ignored) | #55 | config-precedence | Doğaç Eldenk | Bruno Volpato (#81) |
+| [`silent-passing-report`](silent-passing-report) | | report-visibility | Bruno Volpato | Bruno Volpato (#82) |
 
 These properties catch the injected bugs.
 
@@ -85,6 +86,7 @@ These properties catch the injected bugs.
 - [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches `config-file-resets-omitted-fields`: every setting takes the value of the last layer (code, `EPHYRA_CONFIG`, `EPHYRA_*`) that names it.
 - [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) catches `settings-before-config-ignored`, the same contract for the macro's layer: over every order of the arguments, `#[ephyra::test]` applies its settings over `config` in the order written.
 - [`histograms_count_every_value_once`](../crates/ephyra/src/report/mod.rs) checks feature histogram bounds and counts.
+- [`passing_output_follows_harness_flags`](../crates/ephyra/tests/passing_report.rs) checks that the Rust test harness shows passing reports on request and unmet `cover` warnings in every capture mode.
 
 ## An entry
 
