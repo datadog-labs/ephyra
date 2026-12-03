@@ -1,21 +1,27 @@
 {
  "id": "coverage-setup-uses-run-time",
  "title": "Coverage setup consumes the run's budget and timeout",
- "class": "run-timing",
+ "class": "verdict-time",
  "symptom": "soundness-false-pass",
  "issue": null,
  "cause": "The run clock started before coverage setup and the wait for the process-wide lock.",
- "reported_by": "Bruno Volpato (#64)",
- "fixed_by": "Bruno Volpato (#64)",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #64",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #64",
  "oracles": [
+  {
+   "target": "test:verdict_contract",
+   "name": "a_runs_verdict_matches_what_its_inputs_did",
+   "features": "coverage",
+   "instrumented": true
+  }
+ ],
+ "regression": [
   {
    "target": "lib",
    "features": "coverage",
    "instrumented": true,
    "name": "runner::tests::coverage_runs_do_not_count_the_same_time_twice"
-  }
- ],
- "regression": [
+  },
   {
    "target": "lib",
    "features": "coverage",

@@ -948,15 +948,11 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
                 search(run)
             }
 
-            let mut __run = ::ephyra::Run::new(&__config, #generator, #property);
-            let __error = if __run.remembered() {
-                ::core::option::Option::None
-            } else {
+            ::ephyra::__search::drive(&__config, #generator, #property, |__run| {
                 use ::ephyra::__search::SearchResult as _;
-                let __returned = __ephyra_search(&mut __run, #search);
+                let __returned = __ephyra_search(__run, #search);
                 (&&&::ephyra::__search::Returned(__returned)).__ephyra_search_error()
-            };
-            __run.__finish_search(__error)
+            })
         }
     } else {
         quote!(::ephyra::check(&__config, #generator, #property))

@@ -2,9 +2,41 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/) Copyright 2026-Present Datadog, Inc.
 
 //! What `#[ephyra::test(search = ...)]` does with the value its search
-//! returns. Only the macro's expansion uses this module.
+//! returns. The macro's expansion calls [`drive`], and turns the value into
+//! the error `drive` takes with [`SearchResult`]; nothing else should use
+//! this module.
 
 use std::fmt::Debug;
+
+use crate::{
+    Config,
+    Gen,
+    Report,
+    Run,
+    Testable,
+};
+
+/// Run `search` over a fresh run, as `#[ephyra::test(search = ...)]` does:
+/// replay the remembered inputs, and unless one failed call `search`, which
+/// drives the run and returns the error it ended with, if any. An error
+/// turns an otherwise passing run into `Aborted`; a failure keeps its
+/// verdict.
+pub fn drive<G, R, P>(
+    config: &Config,
+    generator: G,
+    property: P,
+    search: impl FnOnce(&mut Run<G, P>) -> Option<String>,
+) -> Report
+where
+    G: Gen,
+    G::Value: Clone + Debug,
+    R: Testable,
+    P: FnMut(G::Value) -> R,
+{
+    let mut run = Run::new(config, generator, property);
+    let error = if run.remembered() { None } else { search(&mut run) };
+    run.finish_search(error)
+}
 
 /// The search's return value. Starting at `&&&Returned(value)`, method
 /// lookup drops one reference at a time until an implementation applies.

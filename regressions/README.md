@@ -46,6 +46,9 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`panic-after-discard-aborts`](panic-after-discard-aborts) | | verdict-discard | (described in #76) | Bruno Volpato (#76) |
 | [`failures-n-never-ends`](failures-n-never-ends) | #42 | verdict-termination | Doğaç Eldenk | Bruno Volpato (#66) |
 | [`targeted-phase-ignores-discard-limit`](targeted-phase-ignores-discard-limit) | #102 | verdict-evidence | David R. MacIver | |
+| [`coverage-setup-uses-run-time`](coverage-setup-uses-run-time) | | verdict-time | Bruno Volpato | Bruno Volpato (#64) |
+| [`search-loops-ignore-time-limits`](search-loops-ignore-time-limits) | | verdict-time | Bruno Volpato | Bruno Volpato (#67) |
+| [`search-error-ignored`](search-error-ignored) | | verdict-return-value | Bruno Volpato | Bruno Volpato (#83) |
 | [`a-choice-runs-other-alternatives-hooks`](a-choice-runs-other-alternatives-hooks) | | shrink-support | (described in #70) | |
 | [`handled-panic-becomes-the-message`](handled-panic-becomes-the-message) | #58 | report-message | Doğaç Eldenk | |
 | [`resumed-payload-message-lost`](resumed-payload-message-lost) | #101 | report-message | David R. MacIver | |
@@ -58,9 +61,6 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
-| [`coverage-setup-uses-run-time`](coverage-setup-uses-run-time) | | run-timing | Bruno Volpato | Bruno Volpato (#64) |
-| [`search-loops-ignore-time-limits`](search-loops-ignore-time-limits) | | run-timing | Bruno Volpato | Bruno Volpato (#67) |
-| [`search-error-ignored`](search-error-ignored) | | verdict-return-value | Bruno Volpato | Bruno Volpato (#83) |
 
 These properties catch the injected bugs.
 
@@ -69,13 +69,10 @@ These properties catch the injected bugs.
 - [`a_saved_failure_is_replayed_for_its_own_property_only`](../crates/ephyra/tests/replay_contract.rs)
   catches the replay bugs (the next five).
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
-  catches the verdict bugs (the next five).
+  catches the verdict bugs (the next eight), including time limits and custom searches.
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
   report bugs, including discarded replay points.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
-- [`coverage_runs_do_not_count_the_same_time_twice`](../crates/ephyra/src/runner/tests.rs) checks that the combined duration reported by queued runs does not exceed the elapsed time since the coverage lock was released.
-- [`shipped_loops_stop_at_the_time_limits`](../crates/ephyra/tests/stopping.rs) checks how the time budget, timeout and fuel stop each search loop.
-- [`the_verdict_accounts_for_both_the_input_and_the_search`](../crates/ephyra/tests/search_result.rs) pairs each input verdict with `Ok` and `Err` from a custom search.
 
 ## An entry
 
@@ -89,7 +86,7 @@ These properties catch the injected bugs.
 |---|---|
 | `id` | the directory's name: what went wrong, in a few words |
 | `title` | one line, as an issue title |
-| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, ... |
+| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, ... |
 | `symptom` | `wrong-result`, `soundness-false-pass`, `false-failure`, `crash`, `non-termination`, `data-loss`, ... |
 | `issue` | the GitHub issue, if there is one |
 | `cause` | the root cause, in a sentence |

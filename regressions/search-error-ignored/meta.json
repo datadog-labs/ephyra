@@ -4,16 +4,20 @@
  "class": "verdict-return-value",
  "symptom": "soundness-false-pass",
  "issue": null,
- "cause": "The test macro discarded the search's return value before finishing the run.",
- "reported_by": "Bruno Volpato, #83",
- "fixed_by": "Bruno Volpato, #83",
+ "cause": "The search's return value was discarded before the run finished.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #83",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #83",
  "oracles": [
   {
-   "target": "test:search_result",
-   "name": "the_verdict_accounts_for_both_the_input_and_the_search"
+   "target": "test:verdict_contract",
+   "name": "a_runs_verdict_matches_what_its_inputs_did"
   }
  ],
  "regression": [
+  {
+   "target": "test:search_result",
+   "name": "the_verdict_accounts_for_both_the_input_and_the_search"
+  },
   {
    "target": "test:search_result",
    "name": "json_records_a_search_error_as_an_abort"

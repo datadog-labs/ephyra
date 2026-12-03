@@ -360,12 +360,12 @@ where
     /// the final statistics, health checks and report output (JSON,
     /// observations, profile, the coverage grid).
     pub fn finish(self) -> Report {
-        self.__finish_search(None)
+        self.finish_search(None)
     }
 
-    /// Finish a custom search from `#[ephyra::test]`.
-    #[doc(hidden)]
-    pub fn __finish_search(mut self, search_error: Option<String>) -> Report {
+    /// [`finish`](Self::finish) a custom search that ended with
+    /// `search_error`, for `#[ephyra::test(search = ...)]`.
+    pub(crate) fn finish_search(mut self, search_error: Option<String>) -> Report {
         if self.wanted() > 1 {
             self.finish_failures();
         } else if self.pending.is_some() {
