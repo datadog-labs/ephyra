@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra/src/config.rs b/crates/ephyra/src/config.rs
+--- a/crates/ephyra/src/config.rs
++++ b/crates/ephyra/src/config.rs
+@@ -656,7 +656,7 @@ impl Config {
+             #[cfg(feature = "json")]
+             match std::fs::read_to_string(path) {
+                 Ok(text) => {
+-                    match self.with_json(&text) {
++                    match Self::default().with_json(&text) {
+                         Ok(from_file) => self = from_file,
+                         Err(e) => problems.push(format!("EPHYRA_CONFIG={path}: invalid JSON: {e}")),
+                     }
