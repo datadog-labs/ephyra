@@ -65,7 +65,7 @@ Oracles that find bugs, roughly in order of effort:
 
 Run properties through ephyra's runner: `#[ephyra::test]`, `check`, or a
 `Run` loop when you need your own search (API.md, "Your own loop"). The
-runner gives you shrinking, seed replay for generated inputs, remembered
+runner gives you shrinking, exact replay (`EPHYRA_REPLAY`), remembered
 regressions and reports; a hand-written loop with its own minimizer loses
 all of them.
 
@@ -91,11 +91,13 @@ own runtime tools before using uncovered lines to guide the generator.
 
 ## 5. When a property fails
 
-1. **Reproduce** the failure with the command in the report. A replay
-   point regenerates the original input with the same generator and settings.
-   For a failure found by mutation, rerun the search with the reported seed
-   and the same configuration. Put the shrunk counterexample in a plain test
-   that fails on the unmodified code.
+1. **Reproduce** the failure with the `reproduce:` line of the report.
+   `EPHYRA_REPLAY` regenerates the input, provided the generator and its
+   settings are unchanged. A failure found by mutation has only a seed:
+   rerun the search with it and the same configuration, and with a test
+   count rather than a time budget, which can stop the rerun before it gets
+   there. Put the shrunk counterexample in a plain test that fails on the
+   unmodified code.
 2. **Triage** it:
 
    | Verdict | Signs | Action |
