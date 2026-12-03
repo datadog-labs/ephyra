@@ -9,7 +9,9 @@ use std::time::Duration;
 use ephyra::{
     Config,
     GenExt,
+    Report,
     Run,
+    Source,
     Status,
     TestResult,
     check,
@@ -74,6 +76,8 @@ fn a_run_whose_every_input_is_discarded_does_not_pass() {
     loops::fuzz(&mut run, &mut loops::Fifo::new(), 10);
     let shipped = run.finish();
 
+    assert_eq!(shipped.discarded, 10, "the fuel ends the loop, not a discard limit: {shipped}");
+
     for report in [&by_property, &by_generator, &by_hand, &shipped] {
         assert_eq!(report.status, Status::GaveUp, "{report}");
         assert!(report.tests == 0 && report.discarded > 0, "{report}");
@@ -103,6 +107,52 @@ fn one_passing_test_or_no_attempt_at_all_is_still_a_pass() {
         let report = check(&config, gens::int(0u8..=9), discard);
         assert_eq!(report.status, status, "{report}");
         assert_eq!((report.iterations, report.tests, report.discarded), (0, 0, 0), "{report}");
+    }
+}
+
+/// Each property call takes longer than the limits used below.
+fn slow_loops(config: &Config, fuel: u64) -> [Report; 3] {
+    let slow = |_: u8| {
+        std::thread::sleep(Duration::from_millis(10));
+        true
+    };
+    let mut fuzz = Run::new(config, gens::int(0u8..=9), slow);
+    loops::fuzz(&mut fuzz, &mut loops::Fifo::new(), fuel);
+    let fuzz = fuzz.finish();
+    let mut target = Run::new(config, gens::int(0u8..=9), slow);
+    loops::target(&mut target, &mut loops::Heap::new(), fuel);
+    let target = target.finish();
+    let mut perf_fuzz = Run::new(config, gens::int(0u8..=9), slow);
+    loops::perf_fuzz(&mut perf_fuzz, &mut loops::Heap::new(), fuel);
+    [fuzz, target, perf_fuzz.finish()]
+}
+
+#[test]
+fn shipped_loops_stop_at_the_time_limits() {
+    let mut cases = Source::new(67, 0);
+    for (ms, fuel) in [(0, 0), (0, 1), (0, 2), (cases.int(1..=5), cases.int(2..=8))] {
+        let limit = Duration::from_millis(ms);
+        for report in slow_loops(&cfg().budget(limit), fuel) {
+            assert_eq!(report.status, Status::Passed, "{report}");
+            assert_eq!(report.stopped_by_budget, fuel > 1, "{report}");
+            assert_eq!(report.tests, fuel.min(1), "{report}");
+            assert_eq!(report.to_string().contains("(stopped by the time budget)"), fuel > 1);
+        }
+        for report in slow_loops(&cfg().timeout(limit), fuel) {
+            assert_eq!(report.status, if fuel == 0 { Status::Passed } else { Status::TimedOut });
+            assert!(report.iterations <= fuel.min(1), "{report}");
+        }
+    }
+}
+
+#[test]
+fn shipped_loops_report_a_timeout_even_when_fuel_or_budget_runs_out() {
+    let config = cfg().timeout(Duration::from_millis(5));
+    for (config, fuel) in [(config.clone(), 1), (config.budget(Duration::from_millis(8)), 2)] {
+        for report in slow_loops(&config, fuel) {
+            assert_eq!(report.status, Status::TimedOut, "{report}");
+            assert!(!report.stopped_by_budget, "{report}");
+        }
     }
 }
 

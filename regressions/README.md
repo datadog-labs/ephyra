@@ -59,6 +59,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
 | [`coverage-setup-uses-run-time`](coverage-setup-uses-run-time) | | run-timing | Bruno Volpato | Bruno Volpato (#64) |
+| [`search-loops-ignore-time-limits`](search-loops-ignore-time-limits) | | run-timing | Bruno Volpato | Bruno Volpato (#67) |
 
 These properties catch the injected bugs.
 
@@ -72,6 +73,7 @@ These properties catch the injected bugs.
   report bugs, including discarded replay points.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
 - [`coverage_runs_do_not_count_the_same_time_twice`](../crates/ephyra/src/runner/tests.rs) checks that the combined duration reported by queued runs does not exceed the elapsed time since the coverage lock was released.
+- [`shipped_loops_stop_at_the_time_limits`](../crates/ephyra/tests/stopping.rs) checks how the time budget, timeout and fuel stop each search loop.
 
 ## An entry
 

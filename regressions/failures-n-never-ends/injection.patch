@@ -89,4 +89,4 @@ diff --git a/crates/ephyra/src/runner/search.rs b/crates/ephyra/src/runner/searc
 +        if self.report.tests >= self.config.tests {
              return false;
          }
-         // Even the shortest budget lets the loop try one input.
+         !self.over_budget() && !self.timed_out_or_gave_up(self.report.discarded, self.config.tests)

@@ -176,7 +176,10 @@ when the loop did nothing.
 Three loops ship in `ephyra::loops`, after the loops of Etna's
 PropLang: `fuzz` (feedback: coverage novelty), `target` (the property's
 `target` score) and `perf_fuzz` (how long the property took), each over a
-seed pool policy of your choice; the module documentation lists the pools
+seed pool policy of your choice. Fuel limits the number of iterations.
+The run's time budget can stop the search early. If the timeout expires,
+the loop reports `TimedOut` even on its last iteration. Neither limit
+interrupts an input in progress. The module documentation lists the pools
 and `loops::localize`. See
 [`examples/shipped_loops.rs`](https://github.com/datadog-labs/ephyra/blob/main/crates/ephyra/examples/shipped_loops.rs)
 and
@@ -269,6 +272,7 @@ leaves `run.failure()` set, before calling `wants_more` again.
 | `EPHYRA_REPLAY=seed:iteration` | regenerate and test one input first |
 | `EPHYRA_SEED=N` | rerun the same search |
 | `EPHYRA_TESTS=N`, `EPHYRA_BUDGET_MS=N`, `EPHYRA_MAX_SIZE=N` | change the budget |
+| `EPHYRA_TIMEOUT_MS=N` | set the run timeout in milliseconds |
 | `EPHYRA_SHRINK=0` | report the original failing input |
 | `EPHYRA_FAILURES=N` | collect up to N distinct failures instead of stopping at the first |
 | `EPHYRA_TARGET_TESTS=N` | budget of the targeted phase |

@@ -38,14 +38,12 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
 diff --git a/crates/ephyra/src/runner/search.rs b/crates/ephyra/src/runner/search.rs
 --- a/crates/ephyra/src/runner/search.rs
 +++ b/crates/ephyra/src/runner/search.rs
-@@ -53,10 +53,8 @@ where
-         if self.report.tests + self.failed >= self.config.tests {
-             return false;
-         }
+@@ -65,8 +65,6 @@
+     fn over_budget(&mut self) -> bool {
 -        // Even the shortest budget lets the loop try one input.
          if let Some(budget) = self.config.budget_ms.map(std::time::Duration::from_millis)
              && self.started.elapsed() > budget
 -            && (self.report.iterations > 0 || std::mem::replace(&mut self.overtime, true))
          {
              self.report.stopped_by_budget = true;
-             return false;
+             return true;
