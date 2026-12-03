@@ -75,8 +75,8 @@ These properties catch the injected bugs.
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
   report bugs, including discarded replay points.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
-- [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches the settings bugs: a setting takes the value of the last layer that names it.
-- [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) checks that moving `config` among the settings leaves the generated test and strategy check unchanged.
+- [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches `config-file-resets-omitted-fields`: every setting takes the value of the last layer (code, `EPHYRA_CONFIG`, `EPHYRA_*`) that names it.
+- [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) catches `settings-before-config-ignored`, the same contract for the macro's layer: over every order of the arguments, `#[ephyra::test]` applies its settings over `config` in the order written.
 
 ## An entry
 

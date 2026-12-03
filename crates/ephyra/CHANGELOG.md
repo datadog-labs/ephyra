@@ -40,6 +40,15 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Fixed
 
+- A partial `EPHYRA_CONFIG` file overrides only the settings it names, at any
+  depth (`{"shrink": {"max_steps": 5}}` keeps `no_shrink()`); `null` clears an
+  optional setting. A file with only `{"max_size": 5}` used to reset the tests,
+  the seed and every other setting to the defaults, which could hide a failure
+  (#45). By Bruno Volpato (#77).
+- `#[ephyra::test]` applies `tests`, `seed`, `max_size` and `failures` over
+  `config = ...` in the order written, wherever `config` is; settings written
+  before `config` were dropped without being type-checked (#55). A duplicate
+  argument is a compile error. By Bruno Volpato (#81).
 - The time budget and the timeout start after coverage setup, so a run that
   waited for another run's coverage no longer stops before it tested what it
   should, and `report.duration` no longer counts the wait. By Bruno Volpato
