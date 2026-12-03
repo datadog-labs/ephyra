@@ -97,11 +97,15 @@ fn one_passing_test_or_no_attempt_at_all_is_still_a_pass() {
     assert_eq!(report.status, Status::Passed, "{report}");
     assert!(report.tests > 0 && report.discarded > report.tests, "{report}");
 
-    // `tests(0)` asks for no search; a replayed input is not one either.
+    // `tests(0)` asks for no search, and a run that tried nothing passes. A replayed input
+    // is not a test either, but a run whose only input was a discarded replay tested
+    // nothing: it gives up.
     let point = ReplayPoint { seed: 1, iteration: 3 };
-    for config in [cfg().tests(0), cfg().tests(0).replay(point)] {
+    for (config, status) in
+        [(cfg().tests(0), Status::Passed), (cfg().tests(0).replay(point), Status::GaveUp)]
+    {
         let report = check(&config, gens::int(0u8..=9), discard);
-        assert_eq!(report.status, Status::Passed, "{report}");
+        assert_eq!(report.status, status, "{report}");
         assert_eq!((report.iterations, report.tests, report.discarded), (0, 0, 0), "{report}");
     }
 }

@@ -28,14 +28,15 @@ use crate::config::ReplayPoint;
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub enum Status {
     /// The required number of tests passed (or the time budget ran out
-    /// with every test passing). If inputs were discarded, at least one
-    /// other input passed.
+    /// with every test passing). If inputs were discarded, or the replay
+    /// point was, at least one other input passed.
     Passed,
     /// A counterexample was found. See [`Report::failure`].
     Failed,
     /// Too many inputs were discarded (see
     /// [`Config::max_discard_ratio`](crate::Config::max_discard_ratio)), or
-    /// the run ended with discarded inputs and no passing test.
+    /// the run ended with discarded inputs, or a discarded replay point,
+    /// and no passing test.
     GaveUp,
     /// The run exceeded [`Config::timeout_ms`](crate::Config::timeout_ms).
     TimedOut,
@@ -232,6 +233,9 @@ pub struct ReplayOutcome {
     pub point: ReplayPoint,
     /// Whether the property failed on it.
     pub reproduced: bool,
+    /// Whether the generator or the property discarded it, so nothing was
+    /// tested.
+    pub discarded: bool,
 }
 
 /// What happened with the regressions file.

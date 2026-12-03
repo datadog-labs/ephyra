@@ -240,6 +240,7 @@ Health warnings worth acting on (`report.health[i].kind`):
 | `coverage_plateau` | Coverage stopped growing: the generator is too narrow |
 | `slow_generation` | Generation dominates the time |
 | `config_env` | An `EPHYRA_*` variable has a bad value |
+| `replay_discarded` | The generator or the property discarded the `EPHYRA_REPLAY` input, so the replay tested nothing |
 
 ## Your own loop: `Run`
 
