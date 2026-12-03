@@ -337,9 +337,12 @@ loops::fuzz(&mut run, &mut pool, 200_000);
 Run with one test thread (`RUST_TEST_THREADS=1`): counters are
 process-global. For a file and line view, set `EPHYRA_COVERAGE_HTML=dir` (or
 use `ephyra test`, which writes `.ephyra/coverage/<property>.html`). The
-report then shows `coverage: 3 of 5 functions in `tlv`
-reached`, `never reached: ...` and `partly covered: ...` (in code,
-`report.coverage`). Add targets to steer at unreached code:
+report shows ``coverage: 3 of 5 functions in `tlv` reached`` and lists
+unreached and partly covered functions in `report.coverage`.
+
+Uncalled functions count as never reached if the test binary includes their coverage mappings. For integration tests, the linker can omit mappings even in modules the tests use. To retain more mappings, put properties in the crate under test or set `codegen-units = 1` in the active Cargo profile.
+
+To guide the search toward unreached code, add a target with
 `config.coverage.targets.push(ephyra::config::CoverageTarget::new("src/parser.rs", 120..=140))`,
 or one JSON line per target in `.ephyra/targets.jsonl`. Fault localization
 runs on a failure with coverage on and adds `suspects` to the report

@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra/src/coverage/counters.rs b/crates/ephyra/src/coverage/counters.rs
+--- a/crates/ephyra/src/coverage/counters.rs
++++ b/crates/ephyra/src/coverage/counters.rs
+@@ -303,7 +303,7 @@
+ /// linker puts the first counter at the next multiple of 8.
+ #[cfg(any(test, ephyra_instrumented))]
+ fn first_counter(begin: *const u8) -> *const u8 {
+-    begin.wrapping_add(begin.align_offset(8))
++    begin
+ }
+ 
+ /// The only unsafe code in the crate: FFI into the LLVM profile runtime and

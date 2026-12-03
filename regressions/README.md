@@ -71,6 +71,8 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`config-file-resets-omitted-fields`](config-file-resets-omitted-fields) | #45 | config-precedence | Doğaç Eldenk | Bruno Volpato (#77) |
 | [`settings-before-config-ignored`](settings-before-config-ignored) | #55 | config-precedence | Doğaç Eldenk | Bruno Volpato (#81) |
 | [`silent-passing-report`](silent-passing-report) | | report-visibility | Bruno Volpato | Bruno Volpato (#82) |
+| [`uncalled-functions-not-reported`](uncalled-functions-not-reported) | | coverage-reach | Bruno Volpato | Bruno Volpato (#80) |
+| [`windows-counters-misaligned`](windows-counters-misaligned) | | coverage-counts | Bruno Volpato | Bruno Volpato (#79) |
 
 These properties catch the injected bugs.
 
@@ -88,6 +90,11 @@ These properties catch the injected bugs.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
 - [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches `config-file-resets-omitted-fields`: every setting takes the value of the last layer (code, `EPHYRA_CONFIG`, `EPHYRA_*`) that names it.
 - [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) catches `settings-before-config-ignored`, the same contract for the macro's layer: over every order of the arguments, `#[ephyra::test]` applies its settings over `config` in the order written.
+- [`what_coverage_says_is_true`](../crates/ephyra/tests/coverage.rs) catches the coverage
+  bugs (the last two rows): each function's counter reads the number of times it ran, and a
+  run reports exactly the functions its inputs did not call as never reached, including
+  ones without counters. `windows-counters-misaligned` shows only on Windows (`"os":
+  "windows"`); the Windows leg of the regressions workflow runs it.
 - [`passing_output_follows_harness_flags`](../crates/ephyra/tests/passing_report.rs) catches `silent-passing-report`: in every capture mode of the Rust test harness, a passing test shows its report on request and its warnings always.
 
 ## An entry
@@ -102,13 +109,18 @@ These properties catch the injected bugs.
 |---|---|
 | `id` | the directory's name: what went wrong, in a few words |
 | `title` | one line, as an issue title |
-| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, ... |
+| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, `report-histogram`, `report-visibility`, `coverage-counts`, `coverage-reach`, ... |
 | `symptom` | `wrong-result`, `soundness-false-pass`, `false-failure`, `crash`, `non-termination`, `data-loss`, ... |
 | `issue` | the GitHub issue, if there is one |
 | `cause` | the root cause, in a sentence |
 | `reported_by`, `fixed_by` | credit |
 | `oracles` | the class properties that must fail with the injection: `{"target": "test:gen_contract", "name": "..."}` (`target` is `lib` or `test:<integration test>`; `package` defaults to `ephyra`; `features` is optional) |
 | `regression` | the narrow test pinning the reported case; it must pass on the clean tree |
+| `os` | optional: `linux`, `macos` or `windows`, for a bug that shows only there. Elsewhere the injection must still apply, but its tests are not run; `run.py --platform-only` runs just these entries |
+
+A test counts as catching the injection when it fails, or when its binary dies while it runs
+(`crashed`: an abort with the injection is not a pass). After a crash, `run.py` runs the
+tests the crash cut short one at a time.
 
 For a test that reads LLVM coverage counters, set `"features": "coverage"` and `"instrumented": true` in its `oracles` or `regression` entry. The runner builds that test binary with `-C instrument-coverage` and uses one test thread.
 

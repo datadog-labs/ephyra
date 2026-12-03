@@ -90,6 +90,8 @@ lines. These counters belong to the test process. If the driver starts a
 child process or calls a server, collect coverage in that process with its
 own runtime tools before using uncovered lines to guide the generator.
 
+If an uncalled function is missing from an integration test report, the linker may have omitted its coverage mapping. See [Coverage](API.md#coverage-in-process-no-llvm-tools) for ways to retain more mappings.
+
 ## 5. When a property fails
 
 1. **Reproduce** the failure with the `reproduce:` line of the report.
