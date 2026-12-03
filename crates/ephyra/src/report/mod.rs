@@ -634,12 +634,13 @@ impl FeatureSummary {
         let min = values[0];
         let max = values[values.len() - 1];
         let sum = values.iter().sum::<f64>();
+        // Rounding can put the mean outside the range, even of equal values.
         let mean = if sum.is_finite() {
             sum / count as f64
         } else {
-            // Even after division, rounding can push the sum outside the range.
-            values.iter().map(|v| v / count as f64).sum::<f64>().clamp(min, max)
-        };
+            values.iter().map(|v| v / count as f64).sum::<f64>()
+        }
+        .clamp(min, max);
         let median = values[values.len() / 2];
         let p90 = values[(values.len() * 9 / 10).min(values.len() - 1)];
         let integral = values.iter().all(|v| v.fract() == 0.0);
@@ -782,6 +783,14 @@ mod tests {
     fn histogram(values: &[f64]) -> Vec<(f64, f64, u64)> {
         let summary = FeatureSummary::of(values.to_vec());
         summary.histogram.iter().map(|b| (b.from, b.to, b.count)).collect()
+    }
+
+    #[test]
+    fn the_mean_of_equal_values_is_that_value() {
+        // 31 copies of this value sum to more than 31 times it.
+        let v = 0.4592843653012131;
+        let summary = FeatureSummary::of(vec![v; 31]);
+        assert_eq!((summary.min, summary.mean, summary.max), (v, v, v));
     }
 
     #[test]

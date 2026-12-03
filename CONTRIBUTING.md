@@ -56,8 +56,9 @@ A bug fix comes with two tests and a record:
    [`crates/ephyra/tests/config_contract.rs`](crates/ephyra/tests/config_contract.rs),
    "each setting uses the last layer that names it", catches #45 for every setting; and
    [`crates/ephyra/tests/report_contract.rs`](crates/ephyra/tests/report_contract.rs),
-   "what a failing report says is true", catches seven (#58, #97, #98, #100, #101, #113
-   and a panic that escaped shrinking). Extend an existing
+   "what a report says is true", catches twelve (#56, #58, #97, #98, #100, #101, #112,
+   #113, a discarded replay reported as a pass, a panic that escaped shrinking, an
+   irreproducible mutation check and a mean outside its range). Extend an existing
    property when the bug is in its class, rather than adding a new one.
 2. **A narrow regression test** for the reported case, next to the code. It is fast and
    pins the exact input.

@@ -394,7 +394,7 @@ fn time_budget_stops_the_random_phase() {
     assert_eq!(report.status, Status::Passed);
     assert!(report.stopped_by_budget);
     assert!(report.tests < 1_000_000);
-    assert!(report.to_string().contains("stopped by the time budget"));
+    assert!(report.to_string().contains("(time budget reached)"));
 }
 
 #[cfg(all(ephyra_instrumented, feature = "coverage"))]

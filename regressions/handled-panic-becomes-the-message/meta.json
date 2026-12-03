@@ -10,7 +10,7 @@
  "oracles": [
   {
    "target": "test:report_contract",
-   "name": "what_a_failing_report_says_is_true"
+   "name": "what_a_report_says_is_true"
   }
  ],
  "regression": [

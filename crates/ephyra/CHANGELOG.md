@@ -131,6 +131,23 @@ All notable changes to `ephyra` are documented here. The format follows
   honor the configured filter limit (#112). Seeded checks could miss a
   broken mutator or report a reproducible failure as flaky (#75). Existing
   replay points still load, but the mutants can differ from earlier versions.
+- Feature histograms (numeric features, `target` scores, generator metrics)
+  no longer hang on a value near `2^53`, where adding one does not move a
+  float, nor drop, double-count or overrun values when the span overflows or
+  bucket edges round (#56). By Bruno Volpato (#78).
+- A feature's mean lies between its minimum and maximum: rounding could put
+  the mean of 31 equal values above them.
+- A passing `#[ephyra::test]` prints its report to standard output (shown with
+  `--show-output` or `--nocapture`), and both it and `assert_passed()` write
+  selected warnings (ignored settings, stale regressions, unmet `cover`
+  conditions, replay points that did not fail) to standard error, which the
+  test harness does not capture. A run with `EPHYRA_TESTS=1_000_000`, which is
+  not an integer and is ignored, used to pass silently. By Bruno Volpato
+  (#82).
+- The note on a run that reached its time budget reads `(time budget
+  reached)`. It said `(stopped by the time budget)`, which on `GAVE UP` read
+  as the cause, though the targeted phase can continue and give up on
+  discards after the budget ends the random phase. After Bruno Volpato (#65).
 - `gens::dependent` could shrink to a pair outside its joint support when the
   inner generator filters: a regenerated second value whose filter ran out of
   attempts is no longer a candidate (#44).
@@ -172,11 +189,14 @@ All notable changes to `ephyra` are documented here. The format follows
   gives up), must end, fail if and only if an input failed, pass only on
   evidence, and never abort on a discard. It catches each of the runner bugs
   above.
-- `tests/report_contract.rs`: one property, what a failing report says is
-  true: its message is what the property does on the counterexample, which
-  fails the way the found input did; its replay point and seed reproduce it;
-  the checkers' counterexamples lie in their support. It catches each of the
-  report bugs above.
+- `tests/report_contract.rs`: one property, what a report says is true: a
+  failing report's message is what the property does on the counterexample,
+  which fails the way the found input did; its replay point and seed reproduce
+  it; the checkers' counterexamples lie in their support, and a mutation
+  check's failure replays. Of every report, the summary line gives the
+  verdict, counts and seed, and each feature summary counts every value the
+  passing tests recorded once, with its mean and quantiles among them. It
+  catches each of the report bugs above.
 - `tests/gen_contract.rs` covers `one_of` over structured alternatives.
 - `regressions/`: every fixed bug as a reversed patch, with the properties
   that must catch it; CI checks fix and bug soundness on every pull request.

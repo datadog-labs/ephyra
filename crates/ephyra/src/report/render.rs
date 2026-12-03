@@ -18,8 +18,7 @@ use super::{
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let budget_note =
-            if self.stopped_by_budget { " (random phase stopped by the time budget)" } else { "" };
+        let budget_note = if self.stopped_by_budget { " (time budget reached)" } else { "" };
         match self.status {
             Status::Passed => {
                 writeln!(

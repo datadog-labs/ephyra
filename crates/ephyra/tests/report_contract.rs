@@ -1,7 +1,7 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/) Copyright 2026-Present Datadog, Inc.
 
-//! One property: **what a failing report says is true.**
+//! One property: **what a report says is true.**
 //!
 //! A report is what a user acts on: they read the message, debug the counterexample, and
 //! paste the replay point or the seed to get the failure back. Each case is a scripted
@@ -23,6 +23,16 @@
 //! 6. the checkers of hooks (`check_shrinker`, `check_mutator`) report counterexamples
 //!    inside the support they were given. A random mutator receives the configured
 //!    filter limit. Replaying the reported point reproduces the mutator failure.
+//!
+//! A run that does not fail reports too. Each case also runs a property that passes or
+//! discards, records a numeric feature, and sometimes has a zero time budget:
+//!
+//! 7. the summary line gives the run's verdict, counts and seed, and mentions the time
+//!    budget only when it was reached;
+//! 8. each feature summary counts every value the passing tests recorded, once: its count,
+//!    minimum and maximum are theirs, its mean, median and 90th percentile lie among them,
+//!    and its histogram puts each value in exactly one bucket between the minimum and the
+//!    maximum, including near `2^53` and `f64::MAX`.
 //!
 //! No `check` runs inside a property (it deadlocks instrumented builds, #61): the cases
 //! come from a seeded `Source`, and a failing case prints everything needed to rerun it.
@@ -311,8 +321,114 @@ fn checkers_report_inside_the_support(g: &mut Source) -> Result<(), String> {
     Ok(())
 }
 
+/// Feature values that are hard to summarise: near `2^53`, where adding one no longer moves
+/// a float, near `f64::MAX`, where the span overflows, and fractions that round between
+/// bucket edges.
+fn draw_feature_values(g: &mut Source) -> Vec<Option<f64>> {
+    let centers = [0.0, 0.1, -(2f64.powi(53)), 1e16, f64::MAX, f64::MIN];
+    let center = if g.bool() { centers[g.int(0usize..centers.len())] } else { g.f64() };
+    let scales = [1.0, 0.01, 0.1, 5e-324, 1e14, 1e307];
+    let scale = scales[g.int(0usize..scales.len())];
+    let integral = g.bool();
+    (0..VALUES)
+        .map(|_| {
+            let offset = if integral { f64::from(g.int(-20i32..=20)) } else { g.f64() };
+            Some(center + scale * offset).filter(|v| v.is_finite())
+        })
+        .collect()
+}
+
+/// Clauses 7 and 8 for a run that does not fail: its summary line and its feature summaries
+/// are what its tests did.
+fn summaries_are_true(g: &mut Source) -> Result<(), String> {
+    let values = draw_feature_values(g);
+    let discards: Vec<bool> = (0..VALUES).map(|_| g.int(0u8..4) == 0).collect();
+    let budget = g.int(0u8..4) == 0;
+    let mut config = Config::default().seed(g.int(..)).tests(g.int(1u64..=60)).no_regressions();
+    if budget {
+        config = config.budget(std::time::Duration::ZERO);
+    }
+    let passed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let report = {
+        let (values, discards, passed) = (values.clone(), discards.clone(), passed.clone());
+        check(&config, gens::int(0..VALUES), move |x| {
+            if let Some(v) = values[x as usize] {
+                ephyra::feature("v", v);
+            }
+            if discards[x as usize] {
+                return TestResult::discard("skipped");
+            }
+            passed.lock().unwrap().extend(values[x as usize]);
+            TestResult::Pass
+        })
+    };
+    let passed = std::mem::take(&mut *passed.lock().unwrap());
+    // 7: the first line says what the fields say, and names the budget only when it was
+    // reached; it does not say the budget stopped a run that gave up for its own reasons
+    let text = report.to_string();
+    let head = text.lines().next().unwrap_or_default();
+    let said = match report.status {
+        Status::Passed => {
+            format!(
+                "ok, {} tests passed ({} distinct, {} discarded)",
+                report.tests, report.unique_tests, report.discarded
+            )
+        },
+        Status::GaveUp => {
+            format!(
+                "GAVE UP after {} discarded inputs ({} tests passed)",
+                report.discarded, report.tests
+            )
+        },
+        status => return Err(format!("a run that cannot fail ended {status:?}: {report}")),
+    };
+    if !head.contains(&said)
+        || !head.contains(&format!("seed {}", report.seed))
+        || head.contains("(time budget reached)") != report.stopped_by_budget
+        || (report.stopped_by_budget && !budget)
+    {
+        return Err(format!("the summary line does not say what the run did: {head}\n{report:?}"));
+    }
+    // 8: a feature summary counts every value a passing test recorded, once
+    let Some(summary) = report.features.get("v") else {
+        return if passed.is_empty() { Ok(()) } else { Err(format!("no summary of {passed:?}")) };
+    };
+    let (min, max) = passed
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    let at = |q: f64| passed.contains(&q);
+    if summary.count != passed.len() as u64
+        || (summary.min, summary.max) != (min, max)
+        || !(min..=max).contains(&summary.mean)
+        || !at(summary.median)
+        || !at(summary.p90)
+    {
+        return Err(format!("{summary:?} does not summarise {passed:?}"));
+    }
+    let buckets = &summary.histogram;
+    if !(1..=8).contains(&buckets.len())
+        || buckets[0].from != min
+        || buckets[buckets.len() - 1].to != max
+    {
+        return Err(format!("histogram {buckets:?} does not span {min}..={max}"));
+    }
+    for (i, bucket) in buckets.iter().enumerate() {
+        // a bucket holds `from..=to`, but a value on a shared edge belongs to the next one
+        let next = buckets.get(i + 1).map_or(f64::INFINITY, |next| next.from);
+        let holds = |v: f64| bucket.from <= v && v <= bucket.to && v < next;
+        let count = passed.iter().filter(|&&v| holds(v)).count() as u64;
+        if !(bucket.from <= bucket.to && bucket.to <= next) || count != bucket.count {
+            return Err(format!("bucket {i} of {buckets:?} holds {count} of {passed:?}"));
+        }
+    }
+    if buckets.iter().map(|b| b.count).sum::<u64>() != summary.count {
+        return Err(format!("histogram {buckets:?} does not count {passed:?} once each"));
+    }
+    Ok(())
+}
+
 #[test]
-fn what_a_failing_report_says_is_true() {
+fn what_a_report_says_is_true() {
     let mut g = Source::new(58, 0);
     for i in 0..CASES {
         let case = draw_case(&mut g);
@@ -320,6 +436,9 @@ fn what_a_failing_report_says_is_true() {
             panic!("case {i}: {why}\n{case:?}");
         }
         if let Err(why) = checkers_report_inside_the_support(&mut g) {
+            panic!("case {i}: {why}");
+        }
+        if let Err(why) = summaries_are_true(&mut g) {
             panic!("case {i}: {why}");
         }
     }
