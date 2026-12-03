@@ -329,6 +329,8 @@ where
         #[cfg(feature = "coverage")]
         {
             run.lease = run.enable_coverage();
+            // Coverage setup can wait for another run to release the process-wide lock.
+            run.started = Instant::now();
         }
         run
     }

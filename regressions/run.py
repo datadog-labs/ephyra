@@ -94,12 +94,16 @@ def selector(t):
 def run_tests(tree, tests, log):
     """Run tests (dicts with package/target/name), grouped by binary. Returns
     ({name: "ok" | "FAILED" | "missing"}, build_ok)."""
-    env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET_DIR))
     groups = {}
     for t in tests:
-        groups.setdefault(tuple(selector(t)), []).append(t["name"])
+        key = (tuple(selector(t)), t.get("instrumented", False))
+        groups.setdefault(key, []).append(t["name"])
     results, built = {}, True
-    for sel, names in groups.items():
+    for (sel, instrumented), names in groups.items():
+        env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET_DIR),
+                   RUST_TEST_THREADS="1" if instrumented else "4")
+        if instrumented:
+            env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " -C instrument-coverage"
         build = subprocess.run(["cargo", "test", "--quiet", "--no-run", *sel], cwd=tree, env=env,
                                capture_output=True, text=True)
         if build.returncode != 0:
@@ -109,7 +113,7 @@ def run_tests(tree, tests, log):
                 results[n] = "build failed"
             continue
         # every name in one run: libtest takes several filters; --exact keeps them exact
-        run = subprocess.run(["cargo", "test", *sel, "--", "--exact", "--test-threads=4", *names],
+        run = subprocess.run(["cargo", "test", *sel, "--", "--exact", *names],
                              cwd=tree, env=env, capture_output=True, text=True)
         log.write(run.stdout + run.stderr)
         seen = dict(RESULT.findall(run.stdout))

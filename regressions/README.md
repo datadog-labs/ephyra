@@ -58,8 +58,9 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`replay-reports-a-random-seed`](replay-reports-a-random-seed) | #98 | report-replay | David R. MacIver | |
 | [`checker-counterexample-outside-support`](checker-counterexample-outside-support) | #113 | report-counterexample | David R. MacIver | |
 | [`shrink-panic-escapes-check`](shrink-panic-escapes-check) | | report-survives | (described in #72) | Bruno Volpato (#72) |
+| [`coverage-setup-uses-run-time`](coverage-setup-uses-run-time) | | run-timing | Bruno Volpato | Bruno Volpato (#64) |
 
-Five properties catch them all:
+These properties catch the injected bugs.
 
 - [`every_builtin_generator_keeps_its_contract`](../crates/ephyra/tests/gen_contract.rs) catches
   the generator bugs (the first five rows, and `a-choice-runs-other-alternatives-hooks`).
@@ -69,9 +70,8 @@ Five properties catch them all:
   catches the verdict bugs (the next five).
 - [`what_a_failing_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
   report bugs, including discarded replay points.
-- [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs)
-  catches the `max_depth` bugs (the last three). They never shipped: they are bugs an
-  implementation of `max_depth` could plausibly have, injected to show the property guards it.
+- [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
+- [`coverage_runs_do_not_count_the_same_time_twice`](../crates/ephyra/src/runner/tests.rs) checks that the combined duration reported by queued runs does not exceed the elapsed time since the coverage lock was released.
 
 ## An entry
 
@@ -92,6 +92,8 @@ Five properties catch them all:
 | `reported_by`, `fixed_by` | credit |
 | `oracles` | the class properties that must fail with the injection: `{"target": "test:gen_contract", "name": "..."}` (`target` is `lib` or `test:<integration test>`; `package` defaults to `ephyra`; `features` is optional) |
 | `regression` | the narrow test pinning the reported case; it must pass on the clean tree |
+
+For a test that reads LLVM coverage counters, set `"features": "coverage"` and `"instrumented": true` in its `oracles` or `regression` entry. The runner builds that test binary with `-C instrument-coverage` and uses one test thread.
 
 ## Adding a bug
 

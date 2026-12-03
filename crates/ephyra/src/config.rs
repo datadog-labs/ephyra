@@ -107,8 +107,9 @@ pub struct Config {
     /// to hold. Discarded inputs do not count. Default 10 000.
     pub tests: u64,
     /// Stop the random phase after this many milliseconds even if fewer than
-    /// `tests` inputs have passed; the report says so. The run can try at
-    /// least one input, however short the budget. Default none.
+    /// `tests` inputs have passed. The budget starts after coverage setup.
+    /// The run can try at least one input, however short the budget. The
+    /// report indicates whether the budget ended the phase. Default none.
     pub budget_ms: Option<u64>,
     /// Seed for the run. `None` picks a fresh random seed; the seed actually
     /// used is always in the report.
@@ -121,7 +122,8 @@ pub struct Config {
     /// discarded. A run that ends earlier, with discarded inputs and no
     /// passing test, gives up too. Default 10.
     pub max_discard_ratio: f64,
-    /// Stop with `TimedOut` after this many milliseconds. Default none.
+    /// Stop with `TimedOut` after this many milliseconds, measured from
+    /// the end of coverage setup. Default none.
     pub timeout_ms: Option<u64>,
     /// Attempts a `filter` makes before discarding the input. Default 100.
     pub filter_max_attempts: usize,
