@@ -1,0 +1,100 @@
+name: Campaign
+# A targeted Ephyra campaign on a pull request, when a maintainer adds the `ephyra-campaign`
+# label: an agent extends the class properties for the change, searches, decides whether each
+# failure was introduced, and the result is posted as a comment with a suggested patch.
+# ci/campaign/README.md describes the design and its security.
+#
+# pull_request_target runs this workflow as it is on the base branch, with the repository's
+# secrets. The pull request's code is checked out under pr/ and never runs where the API key
+# is: the agent can run only ci/campaign/run.sh, which runs `cargo test` as another user with
+# an empty environment. The key is in the agent's step only, the GitHub token in the comment
+# step only. A push removes the label, so new code needs a maintainer again.
+on:
+  pull_request_target:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: campaign-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  unlabel:
+    name: New code needs a maintainer again
+    if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ephyra-campaign')
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - run: gh pr edit "$PR" --repo "$REPO" --remove-label ephyra-campaign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+
+  campaign:
+    name: Targeted campaign
+    if: github.event.action == 'labeled' && github.event.label.name == 'ephyra-campaign'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The base, trusted: this workflow, the prompt and run.sh come from here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pull request's head, untrusted, under pr/.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The unprivileged user that runs the pull request's code
+        run: |
+          sudo useradd --create-home untrusted
+          sudo -u untrusted bash -c 'curl --proto "=https" -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal > /dev/null'
+      - name: The pull request, for the agent
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p campaign
+          printf '# #%s: %s\n\n%s\n' "$NUMBER" "$TITLE" "$BODY" > campaign/pr.md
+          git -C pr diff "$BASE...$HEAD" > campaign/diff.patch
+      - name: Install Claude Code
+        run: curl -fsSL https://claude.ai/install.sh | bash
+      - name: Campaign
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          ~/.local/bin/claude -p "$(cat ci/campaign/prompt.md)" \
+            --bare --model claude-opus-5-5 \
+            --max-budget-usd 5 --max-turns 80 \
+            --permission-mode dontAsk \
+            --add-dir pr \
+            --allowedTools "Read" "Glob" "Grep" "Edit" "Write" "Bash(ci/campaign/run.sh *)" \
+            --disallowedTools "WebFetch" "WebSearch" \
+            --output-format json > campaign/run.json || true
+      - name: The suggested patch
+        run: git -C pr diff -- crates/ephyra/tests regressions > campaign/suggested.patch
+      - name: Comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: python3 ci/campaign/comment.py | gh pr comment "$PR" --repo "$REPO" --body-file -
+      - name: Done; a new run needs the label again
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: gh pr edit "$PR" --repo "$REPO" --remove-label ephyra-campaign || true
