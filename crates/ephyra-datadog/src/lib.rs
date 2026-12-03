@@ -24,7 +24,7 @@
 //! Every metric also carries `property` and the [`tag`](Datadog::tag)s
 //! given, plus `env`, `service` and `version` from `DD_ENV`, `DD_SERVICE`
 //! and `DD_VERSION`. A run that does not pass also sends an event with the
-//! report (an error when it failed or the generator panicked, a warning when
+//! report (an error when the run failed or aborted, a warning when
 //! it gave up or timed out). With
 //! [`log_file`](Datadog::log_file), failing inputs and a sample of the rest
 //! are appended as JSON lines for the agent to tail into Datadog Logs.

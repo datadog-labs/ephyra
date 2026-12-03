@@ -242,6 +242,7 @@ Health warnings worth acting on (`report.health[i].kind`):
 | `slow_generation` | Generation dominates the time |
 | `config_env` | An `EPHYRA_*` variable has a bad value |
 | `replay_discarded` | The generator or the property discarded the `EPHYRA_REPLAY` input, so the replay tested nothing |
+| `search_error` | A custom search returned `Err`. An otherwise passing run is `Aborted`. |
 
 ## Your own loop: `Run`
 

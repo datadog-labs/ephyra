@@ -211,8 +211,10 @@ fn parser_never_panics(input: String) {
 }
 ```
 
-The macro calls `finish` afterward, so shrinking, regressions and reports
-work as with the default search.
+After the search, the macro shrinks counterexamples, saves regressions and
+writes reports as `Run::finish` does. If the search returns `Err`, the test
+fails and the report includes a `search_error` warning. An otherwise passing
+run is `Aborted`. A counterexample still takes precedence.
 
 ## Finding many bugs in one run
 

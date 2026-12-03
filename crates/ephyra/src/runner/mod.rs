@@ -9,6 +9,8 @@ mod failures;
 pub mod labels;
 pub(crate) mod panic;
 mod remember;
+#[doc(hidden)]
+pub mod returned;
 mod search;
 mod shrinking;
 mod stats;
@@ -357,7 +359,13 @@ where
     /// failure not yet recorded, with [`Config::failures`] above 1), then
     /// the final statistics, health checks and report output (JSON,
     /// observations, profile, the coverage grid).
-    pub fn finish(mut self) -> Report {
+    pub fn finish(self) -> Report {
+        self.__finish_search(None)
+    }
+
+    /// Finish a custom search from `#[ephyra::test]`.
+    #[doc(hidden)]
+    pub fn __finish_search(mut self, search_error: Option<String>) -> Report {
         if self.wanted() > 1 {
             self.finish_failures();
         } else if self.pending.is_some() {
@@ -374,6 +382,9 @@ where
         }
         if self.report.target.is_none() && self.mutations > 0 {
             self.report.target = self.target_summary(self.mutations);
+        }
+        if let Some(error) = search_error {
+            self.report.search_error(error);
         }
         self.summarize();
         #[cfg(feature = "coverage")]

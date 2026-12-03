@@ -1,0 +1,22 @@
+diff --git a/crates/ephyra-macros/src/lib.rs b/crates/ephyra-macros/src/lib.rs
+--- a/crates/ephyra-macros/src/lib.rs
++++ b/crates/ephyra-macros/src/lib.rs
+@@ -708,14 +708,10 @@
+             }
+
+             let mut __run = ::ephyra::Run::new(&__config, #generator, #property);
+-            let __error = if __run.remembered() {
+-                ::core::option::Option::None
+-            } else {
+-                use ::ephyra::__search::SearchResult as _;
+-                let __returned = __ephyra_search(&mut __run, #search);
+-                (&&&::ephyra::__search::Returned(__returned)).__ephyra_search_error()
+-            };
+-            __run.__finish_search(__error)
++            if !__run.remembered() {
++                let _ = __ephyra_search(&mut __run, #search);
++            }
++            __run.finish()
+         }
+     } else {
+         quote!(::ephyra::check(&__config, #generator, #property))

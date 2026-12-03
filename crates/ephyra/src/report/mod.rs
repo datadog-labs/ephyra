@@ -40,7 +40,8 @@ pub enum Status {
     GaveUp,
     /// The run exceeded [`Config::timeout_ms`](crate::Config::timeout_ms).
     TimedOut,
-    /// The generator itself panicked. See [`Report::abort`].
+    /// The generator panicked or the custom search returned an error.
+    /// See [`Report::abort`].
     Aborted,
 }
 
@@ -203,15 +204,16 @@ pub struct FailureInfo {
     pub value: String,
 }
 
-/// A generator panic.
+/// A generator panic or an error returned by a custom search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct Abort {
-    /// The panic message.
+    /// The panic or search error message.
     pub message: String,
     /// Where the panic originated, when known.
     pub location: Option<Location>,
-    /// Zero-based index of the generation attempt.
+    /// Zero-based index of the generation attempt, or the number of
+    /// attempts made before the search returned an error.
     pub iteration: u64,
 }
 
@@ -425,7 +427,7 @@ pub struct Report {
     /// otherwise.
     #[cfg_attr(feature = "json", serde(skip_serializing_if = "Vec::is_empty"))]
     pub failures: Vec<DistinctFailure>,
-    /// The generator panic, when `status` is `Aborted`.
+    /// The reason for an `Aborted` run.
     pub abort: Option<Abort>,
     /// What happened to the explicit replay point, if one was given.
     pub replay: Option<ReplayOutcome>,
@@ -535,10 +537,24 @@ impl Report {
         serde_json::to_string_pretty(self).expect("Report is always serialisable")
     }
 
+    pub(crate) fn search_error(&mut self, message: String) {
+        if self.passed() {
+            self.status = Status::Aborted;
+            self.abort = Some(Abort {
+                message: message.clone(),
+                location: None,
+                iteration: self.iterations,
+            });
+        }
+        self.warn(SEARCH_ERROR, message);
+    }
+
     pub(crate) fn warn(&mut self, kind: &str, message: impl Into<String>) {
         self.health.push(HealthWarning { kind: kind.to_string(), message: message.into() });
     }
 }
+
+const SEARCH_ERROR: &str = "search_error";
 
 /// A time series sampled whenever the value grew, thinned to at most 512
 /// points (every other point is dropped when it fills up, so the resolution
