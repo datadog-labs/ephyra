@@ -1,0 +1,32 @@
+{
+ "id": "uncalled-functions-not-reported",
+ "title": "Functions nothing calls are missing from the coverage report",
+ "class": "coverage-reach",
+ "symptom": "misleading-report",
+ "issue": null,
+ "cause": "A function nothing calls has no counters in the binary, so the tracker never selected it: the report could show every function as reached, and a target inside it matched no code.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #80",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #80",
+ "oracles": [
+  {
+   "target": "test:coverage",
+   "name": "what_coverage_says_is_true",
+   "features": "coverage",
+   "instrumented": true
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:coverage",
+   "name": "functions_that_nothing_calls_are_never_reached",
+   "features": "coverage",
+   "instrumented": true
+  },
+  {
+   "target": "test:coverage",
+   "name": "targets_add_functions_that_nothing_calls",
+   "features": "coverage",
+   "instrumented": true
+  }
+ ]
+}

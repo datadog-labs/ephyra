@@ -135,6 +135,16 @@ All notable changes to `ephyra` are documented here. The format follows
   no longer hang on a value near `2^53`, where adding one does not move a
   float, nor drop, double-count or overrun values when the span overflows or
   bucket edges round (#56). By Bruno Volpato (#78).
+- On Windows MSVC, the coverage counters are read from their 8-byte-aligned
+  start. Reading from the address the profile runtime reports, one byte past a
+  marker, aborted an instrumented debug build at the first snapshot, and in a
+  release build read 5 calls as `5 << 56`. Windows coverage paths use forward
+  slashes. By Bruno Volpato (#79).
+- A function nothing calls, which the compiler leaves without counters, is
+  reported as never reached (it was left out, so a report could show every
+  function reached) and counts in `functions_total`; a coverage target inside
+  it now matches it. The JSON report lists every unreached function and the
+  text report up to five. By Bruno Volpato (#80).
 - A feature's mean lies between its minimum and maximum: rounding could put
   the mean of 31 equal values above them.
 - A passing `#[ephyra::test]` prints its report to standard output (shown with
@@ -197,6 +207,12 @@ All notable changes to `ephyra` are documented here. The format follows
   verdict, counts and seed, and each feature summary counts every value the
   passing tests recorded once, with its mean and quantiles among them. It
   catches each of the report bugs above.
+- `tests/coverage.rs`: one property, what coverage says is true: each
+  function's counter reads the number of times it ran, across 256, and a run
+  reports exactly the functions its inputs did not call as never reached,
+  including functions without counters. CI runs the instrumented coverage
+  suite on Windows too, and the regressions workflow has a Windows leg for
+  bugs that show only there (`"os"` in an entry's `meta.json`).
 - `tests/gen_contract.rs` covers `one_of` over structured alternatives.
 - `regressions/`: every fixed bug as a reversed patch, with the properties
   that must catch it; CI checks fix and bug soundness on every pull request.
