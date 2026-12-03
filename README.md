@@ -53,11 +53,11 @@ fn sorting_keeps_every_element(mut v: Vec<i32>) -> bool {
 }
 ```
 
-`cargo test` runs it. For a generated failure, the report prints the shrunk
-counterexample and an `EPHYRA_REPLAY=<seed>:<iteration>` line. With the original
-generator and generation settings, replay tries the original input first. If it
-still fails, ephyra shrinks it again. If it passes, the search continues.
-By default, ephyra remembers these failures in `.ephyra/regressions/`.
+`cargo test` runs it. A failure prints the shrunk counterexample and a line
+that reproduces it: `EPHYRA_REPLAY=<seed>:<iteration>` for a generated input,
+which reruns exactly that case while the generator is unchanged, or the seed
+of the search for one found by mutation. Generated failures are remembered in
+`.ephyra/regressions/` so the next run tries them first.
 Settings such as the number of tests (`EPHYRA_TESTS`), the seed (`EPHYRA_SEED`) or a
 time budget (`EPHYRA_BUDGET_MS`) can be changed from the environment without
 touching the code.

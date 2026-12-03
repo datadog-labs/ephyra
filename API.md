@@ -187,8 +187,8 @@ let config = Config::default().failures(10);          // or EPHYRA_FAILURES=10
 The run goes on until it has `n` distinct failures, or its tests or time run
 out; failing inputs count as tests, as passing ones do. Each new failure is
 shrunk while keeping its signature and reported with its own `reproduce:`
-line. With regression saving enabled, failures with a replay point are
-remembered. Repeats are only counted. `report.failures`
+line. Failures with a replay point that reproduce when rerun are
+remembered as regressions. Repeats are only counted. `report.failures`
 lists them all (`signature`, `count`, `failure`); `report.failure` is still
 the first.
 
