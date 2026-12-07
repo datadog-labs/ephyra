@@ -33,10 +33,10 @@ touched and uncommitted changes are tested as they are. It builds in
 |---|---|---|---|---|
 | [`f32-rounds-up-to-one`](f32-rounds-up-to-one) | #40 | generator-domain | Doğaç Eldenk | Yusuf Eren Bozkurt (#137) |
 | [`f64-range-width-overflow`](f64-range-width-overflow) | #41 | generator-spread | Doğaç Eldenk | Bruno Volpato (#69) |
-| [`vec-len-accepts-empty-range`](vec-len-accepts-empty-range) | #94 | generator-domain | David R. MacIver | Daniele |
 | [`dependent-shrink-ignores-discard`](dependent-shrink-ignores-discard) | #44 | shrink-support | Doğaç Eldenk | |
 | [`f32-bits-infinity-shrinks-to-itself`](f32-bits-infinity-shrinks-to-itself) | #47 | shrink-progress | Doğaç Eldenk | |
 | [`any-float-shrink-cycle`](any-float-shrink-cycle) | | shrink-termination | ephyra-agent | ephyra-agent |
+| [`vec-len-accepts-empty-range`](vec-len-accepts-empty-range) | #94 | generator-domain | David R. MacIver | Daniele |
 | [`names-sharing-a-file-replay-each-other`](names-sharing-a-file-replay-each-other) | #48 | replay-isolation | Doğaç Eldenk | Yusuf Eren Bozkurt (#136) |
 | [`hash-collection-replays-stale`](hash-collection-replays-stale) | #46 | replay-fidelity | Doğaç Eldenk | Bruno Volpato (#73) |
 | [`replay-mixes-map-entries`](replay-mixes-map-entries) | | replay-fidelity | Bruno Volpato | Bruno Volpato (#73) |
