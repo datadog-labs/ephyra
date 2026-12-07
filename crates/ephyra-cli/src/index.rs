@@ -8,9 +8,12 @@
 //!
 //! The walk starts at every library and integration-test target, follows
 //! `mod name;` declarations (honoring `#[path]`) and inline modules, and
-//! recognizes the attributes by path, also inside `cfg_attr` and under the
-//! names a `use` in the same module gives `ephyra` or the attributes (glob
-//! imports are not followed). It does not evaluate `cfg` or expand macros,
+//! recognizes the attributes by path, also inside `cfg_attr`, resolving the
+//! path as Rust does: through the module's `use` items (renames, groups,
+//! `self`), `extern crate` aliases, `crate`, `self` and `super` paths,
+//! re-exports, and globs of `ephyra` or of the crate's own modules. A bare
+//! `#[generator]` that a glob of another crate may supply is reported as
+//! undecided, not guessed. It does not evaluate `cfg` or expand macros,
 //! and it resolves a generator's predicate by the last segment of its path
 //! within the package: an ambiguous or unknown name is reported, never
 //! guessed.
@@ -145,9 +148,17 @@ impl Index {
                 if !matches!(target.kind.as_str(), "lib" | "rlib" | "test") {
                     continue;
                 }
-                let mut walk = Walk { member, target, seen: &mut seen, index: &mut index };
+                let mut walk = Walk {
+                    member,
+                    target,
+                    seen: &mut seen,
+                    index: &mut index,
+                    scopes: Scopes::default(),
+                    functions: Vec::new(),
+                };
                 let children = target.src_path.parent().unwrap_or(Path::new(""));
                 walk.file(&target.src_path, &[], children);
+                walk.finish();
             }
         }
         index
@@ -217,6 +228,12 @@ struct Walk<'a> {
     /// Files already walked, by any target: the first one keeps them.
     seen: &'a mut BTreeSet<PathBuf>,
     index: &'a mut Index,
+    /// What each module of the target names, for resolving attribute paths.
+    scopes: Scopes,
+    /// The functions, in walk order, whose attributes are resolved once every
+    /// module's names are known: a path through `super`, `crate` or a glob can
+    /// name a module the walk has not reached yet.
+    functions: Vec<(ItemFn, PathBuf, Vec<String>)>,
 }
 
 impl Walk<'_> {
@@ -236,15 +253,35 @@ impl Walk<'_> {
     }
 
     fn items(&mut self, items: &[Item], file: &Path, module: &[String], children: &Path) {
-        let mut imports = Imports::new();
+        let scope = self.scopes.modules.entry(module.to_vec()).or_default();
         for item in items {
-            if let Item::Use(declaration) = item {
-                collect_imports(&declaration.tree, &mut Vec::new(), &mut imports);
+            match item {
+                Item::Use(declaration) => {
+                    let mut prefix = Vec::new();
+                    if declaration.leading_colon.is_some() {
+                        prefix.push(EXTERN.to_string());
+                    }
+                    collect_imports(&declaration.tree, &mut prefix, scope);
+                },
+                // `extern crate a as b;` names the crate `b` in this module and,
+                // at the crate root, everywhere.
+                Item::ExternCrate(declaration) if declaration.ident != "self" => {
+                    let name = declaration.ident.to_string();
+                    let alias =
+                        declaration.rename.as_ref().map_or(name.clone(), |(_, a)| a.to_string());
+                    scope.imports.insert(alias.clone(), vec![EXTERN.to_string(), name.clone()]);
+                    if module.is_empty() {
+                        self.scopes.externs.insert(alias, name);
+                    }
+                },
+                _ => {},
             }
         }
         for item in items {
             match item {
-                Item::Fn(function) => self.function(function, file, module, &imports),
+                Item::Fn(function) => {
+                    self.functions.push((function.clone(), file.to_path_buf(), module.to_vec()));
+                },
                 Item::Mod(declaration) => {
                     let name = declaration.ident.to_string();
                     let mut inner = module.to_vec();
@@ -295,13 +332,32 @@ impl Walk<'_> {
         }
     }
 
-    fn function(&mut self, function: &ItemFn, file: &Path, module: &[String], imports: &Imports) {
-        let Some((which, args)) = ephyra_attribute(&function.attrs, imports) else { return };
+    /// Index the functions the walk found, now that every module's names are
+    /// known.
+    fn finish(&mut self) {
+        for (function, file, module) in std::mem::take(&mut self.functions) {
+            self.function(&function, &file, &module);
+        }
+    }
+
+    fn function(&mut self, function: &ItemFn, file: &Path, module: &[String]) {
+        let line = function.sig.ident.span().start().line;
+        let found = ephyra_attribute(&function.attrs, &self.scopes, module);
+        let Some((which, args)) = found else {
+            if let Some(name) = self.scopes.maybe_ephyra(&function.attrs, module) {
+                self.index.warnings.push(format!(
+                    "{}:{line}: cannot tell whether #[{name}] on `{}` is ephyra's (it comes from a \
+                     glob import of another crate); write #[ephyra::{name}] to have it checked",
+                    file.display(),
+                    function.sig.ident
+                ));
+            }
+            return;
+        };
         let kind = match which {
             Which::Test => property(function, &args),
             Which::Generator => generator(function, &args),
         };
-        let line = function.sig.ident.span().start().line;
         if matches!(kind, Kind::Predicate { .. }) && always_true(function) {
             self.index.warnings.push(format!(
                 "{}:{line}: predicate `{}` always returns true; a generator whose every value is \
@@ -329,68 +385,239 @@ enum Which {
     Generator,
 }
 
-/// The names a module's `use` items bring in, each with the path it stands
-/// for: `use ephyra::generator as g;` maps `g` to `ephyra::generator`.
-type Imports = BTreeMap<String, Vec<String>>;
+/// The first segment of a path that starts at the crate root of a
+/// dependency (`::ephyra`, or what `extern crate` names).
+const EXTERN: &str = "::";
 
-/// Add the names `tree` imports under `prefix` to `imports`. Glob imports
-/// add nothing.
-fn collect_imports(tree: &UseTree, prefix: &mut Vec<String>, imports: &mut Imports) {
+/// What a module names: its `use` and `extern crate` items, each with the
+/// path it stands for (`use ephyra::generator as g;` maps `g` to
+/// `ephyra::generator`), and the paths of its glob imports.
+#[derive(Default)]
+struct Scope {
+    imports: BTreeMap<String, Vec<String>>,
+    globs: Vec<Vec<String>>,
+}
+
+/// The scopes of one target's modules, by module path, and the crates
+/// `extern crate` names at its root.
+#[derive(Default)]
+struct Scopes {
+    modules: BTreeMap<Vec<String>, Scope>,
+    externs: BTreeMap<String, String>,
+}
+
+/// The attributes `ephyra::*` brings in.
+const EXPORTED: [&str; 2] = ["test", "generator"];
+
+/// The paths, within the walk's resolution, that name ephyra's attributes.
+fn which(path: &[String]) -> Option<Which> {
+    match path.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [EXTERN, "ephyra" | "ephyra_macros", "test"] => Some(Which::Test),
+        [EXTERN, "ephyra" | "ephyra_macros", "generator"] => Some(Which::Generator),
+        _ => None,
+    }
+}
+
+impl Scopes {
+    /// The path `path`, written in `module`, stands for: a dependency's path
+    /// starting with [`EXTERN`], a local one starting with `crate`, or `None`
+    /// when a glob of another crate may supply its first name.
+    fn resolve(&self, path: &[String], module: &[String], depth: usize) -> Option<Vec<String>> {
+        if depth > 32 || path.is_empty() {
+            return Some(path.to_vec());
+        }
+        let (mut at, mut rest) = match path[0].as_str() {
+            EXTERN => {
+                let name = path.get(1)?;
+                let name = self.externs.get(name).unwrap_or(name);
+                let mut out = vec![EXTERN.to_string(), name.clone()];
+                out.extend(path.iter().skip(2).cloned());
+                return Some(out);
+            },
+            "crate" => (Vec::new(), &path[1..]),
+            "self" => (module.to_vec(), &path[1..]),
+            "super" => {
+                let ups = path.iter().take_while(|s| *s == "super").count();
+                (module[..module.len().saturating_sub(ups)].to_vec(), &path[ups..])
+            },
+            _ => return self.lookup(path, module, true, depth),
+        };
+        // a relative path walks down local modules, then into what one names
+        while let Some(first) = rest.first() {
+            let mut child = at.clone();
+            child.push(first.clone());
+            if self.modules.contains_key(&child) && !self.names(&at, first) {
+                at = child;
+                rest = &rest[1..];
+            } else {
+                return self.lookup(rest, &at, false, depth);
+            }
+        }
+        Some([vec!["crate".to_string()], at].concat())
+    }
+
+    /// Whether `module` imports `name` explicitly.
+    fn names(&self, module: &[String], name: &str) -> bool {
+        self.modules.get(module).is_some_and(|scope| scope.imports.contains_key(name))
+    }
+
+    /// Resolve `path` from inside `module`: its first name is an import of
+    /// the module, a child module, a name a glob brings in, or (`external`,
+    /// for a path written without `crate`, `self` or `super`) a dependency.
+    fn lookup(
+        &self,
+        path: &[String],
+        module: &[String],
+        external: bool,
+        depth: usize,
+    ) -> Option<Vec<String>> {
+        if depth > 32 {
+            return Some([vec!["crate".to_string()], module.to_vec(), path.to_vec()].concat());
+        }
+        let first = &path[0];
+        let scope = self.modules.get(module);
+        if let Some(target) = scope.and_then(|scope| scope.imports.get(first)) {
+            // an import's path is written in the importing module
+            let from = [target.clone(), path[1..].to_vec()].concat();
+            return self.resolve(&from, module, depth + 1);
+        }
+        let mut child = module.to_vec();
+        child.push(first.clone());
+        if self.modules.contains_key(&child) {
+            return self.resolve(
+                &[vec!["self".to_string()], path.to_vec()].concat(),
+                module,
+                depth + 1,
+            );
+        }
+        let mut unknown = false;
+        for glob in scope.map(|scope| &scope.globs[..]).unwrap_or_default() {
+            match self.resolve(glob, module, depth + 1) {
+                Some(from) if from.first().map(String::as_str) == Some(EXTERN) => {
+                    if from.len() == 2
+                        && matches!(from[1].as_str(), "ephyra" | "ephyra_macros")
+                        && EXPORTED.contains(&first.as_str())
+                    {
+                        return Some([from, path.to_vec()].concat());
+                    }
+                    // another crate's glob may or may not bring in a bare name like
+                    // `generator`; that it supplies a path's first segment (a
+                    // module, a crate alias) is not assumed
+                    unknown |= path.len() == 1
+                        && from
+                            .get(1)
+                            .is_none_or(|c| !matches!(c.as_str(), "ephyra" | "ephyra_macros"));
+                },
+                Some(from) if from.first().map(String::as_str) == Some("crate") => {
+                    let local = &from[1..];
+                    if self.modules.contains_key(local) && self.provides(local, first, depth + 1) {
+                        return self.lookup(path, local, false, depth + 1);
+                    }
+                },
+                Some(_) => {},
+                None => unknown |= path.len() == 1,
+            }
+        }
+        if unknown {
+            return None;
+        }
+        if external {
+            let name = self.externs.get(first).unwrap_or(first);
+            return Some([vec![EXTERN.to_string(), name.clone()], path[1..].to_vec()].concat());
+        }
+        Some([vec!["crate".to_string()], module.to_vec(), path.to_vec()].concat())
+    }
+
+    /// Whether a glob of local module `module` brings in `name`: one of its
+    /// imports or child modules, or something one of its own globs brings in.
+    fn provides(&self, module: &[String], name: &str, depth: usize) -> bool {
+        let mut child = module.to_vec();
+        child.push(name.to_string());
+        self.names(module, name)
+            || self.modules.contains_key(&child)
+            || self
+                .lookup(&[name.to_string()], module, false, depth + 1)
+                .is_some_and(|path| path.first().map(String::as_str) == Some(EXTERN))
+    }
+
+    /// The name of an attribute that may be ephyra's but cannot be told
+    /// apart: a bare `generator`, or a `test` with arguments, that a glob of
+    /// another crate may bring in.
+    fn maybe_ephyra(&self, attrs: &[Attribute], module: &[String]) -> Option<String> {
+        attrs.iter().find_map(|attribute| {
+            let path = segments(attribute.path());
+            let suspicious = match path.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                ["generator"] => true,
+                ["test"] => !matches!(attribute.meta, Meta::Path(_)),
+                _ => false,
+            };
+            (suspicious && self.resolve(&path, module, 0).is_none()).then(|| path[0].clone())
+        })
+    }
+}
+
+/// The segments of `path`, with [`EXTERN`] first for a leading `::`.
+fn segments(path: &syn::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if path.leading_colon.is_some() {
+        out.push(EXTERN.to_string());
+    }
+    out.extend(path.segments.iter().map(|segment| segment.ident.to_string()));
+    out
+}
+
+/// Add the names `tree` imports under `prefix` to `scope`.
+fn collect_imports(tree: &UseTree, prefix: &mut Vec<String>, scope: &mut Scope) {
     let mut add = |name: &syn::Ident, alias: &syn::Ident, prefix: &[String]| {
         let mut path = prefix.to_vec();
         if name != "self" {
             path.push(name.to_string());
         }
-        if !path.is_empty() {
+        if path.iter().any(|s| s != EXTERN) && alias != "_" {
             let alias =
                 if alias == "self" { path.last().unwrap().clone() } else { alias.to_string() };
-            imports.insert(alias, path);
+            scope.imports.insert(alias, path);
         }
     };
     match tree {
         UseTree::Path(step) => {
             prefix.push(step.ident.to_string());
-            collect_imports(&step.tree, prefix, imports);
+            collect_imports(&step.tree, prefix, scope);
             prefix.pop();
         },
         UseTree::Name(name) => add(&name.ident, &name.ident, prefix),
         UseTree::Rename(rename) => add(&rename.ident, &rename.rename, prefix),
         UseTree::Group(group) => {
             for tree in &group.items {
-                collect_imports(tree, prefix, imports);
+                collect_imports(tree, prefix, scope);
             }
         },
-        UseTree::Glob(_) => {},
+        UseTree::Glob(_) => scope.globs.push(prefix.clone()),
     }
 }
 
 /// The first `ephyra::test` or `ephyra::generator` attribute, also
-/// inside `cfg_attr(condition, ...)` or under a name from `imports`, with its
-/// arguments.
-fn ephyra_attribute(attrs: &[Attribute], imports: &Imports) -> Option<(Which, Vec<Meta>)> {
+/// inside `cfg_attr(condition, ...)`, under whatever name the module's
+/// imports give it, with its arguments.
+fn ephyra_attribute(
+    attrs: &[Attribute],
+    scopes: &Scopes,
+    module: &[String],
+) -> Option<(Which, Vec<Meta>)> {
     attrs.iter().find_map(|attribute| {
         if attribute.path().is_ident("cfg_attr") {
             let nested =
                 attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated).ok()?;
-            nested.iter().skip(1).find_map(|meta| recognize(meta, imports))
+            nested.iter().skip(1).find_map(|meta| recognize(meta, scopes, module))
         } else {
-            recognize(&attribute.meta, imports)
+            recognize(&attribute.meta, scopes, module)
         }
     })
 }
 
-fn recognize(meta: &Meta, imports: &Imports) -> Option<(Which, Vec<Meta>)> {
-    let mut segments = meta.path().segments.iter().map(|segment| segment.ident.to_string());
-    let first = segments.next()?;
-    let segments: Vec<String> = match imports.get(&first) {
-        Some(path) => path.iter().cloned().chain(segments).collect(),
-        None => std::iter::once(first).chain(segments).collect(),
-    };
-    let which = match segments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["ephyra", "test"] => Which::Test,
-        ["ephyra", "generator"] => Which::Generator,
-        _ => return None,
-    };
+fn recognize(meta: &Meta, scopes: &Scopes, module: &[String]) -> Option<(Which, Vec<Meta>)> {
+    let path = scopes.resolve(&segments(meta.path()), module, 0)?;
+    let which = which(&path)?;
     let args = match meta {
         Meta::List(list) => {
             list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
@@ -853,6 +1080,330 @@ mod tests {
             .map(|(g, p)| (index.items[*g].name.as_str(), index.items[*p].name.as_str()))
             .collect();
         assert_eq!(paired, [("positive_bytes", "positive")]);
+    }
+
+
+    /// Index `source` as an integration test of a package named `demo`.
+    fn index_of(source: &str) -> (tempfile::TempDir, Index) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "tests/t.rs", source);
+        let member = Member {
+            name: "demo".into(),
+            manifest_dir: root.to_path_buf(),
+            targets: vec![target(root, "test", "t", "tests/t.rs")],
+            ..Member::default()
+        };
+        let index = Index::of(&[member]);
+        (dir, index)
+    }
+
+    fn names(index: &Index) -> Vec<&str> {
+        let mut names: Vec<&str> = index.items.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn extern_crate_names_ephyra_everywhere_from_the_root() {
+        let (_dir, index) = index_of(
+            "extern crate ephyra as ex;\n\
+             #[ex::generator]\nfn at_root(v: &u8) -> bool { *v > 0 }\n\
+             mod inner {\n\
+                 #[::ex::test]\n    fn below(v: u8) -> bool { v < 255 }\n\
+             }\n",
+        );
+        assert_eq!(names(&index), ["at_root", "below"]);
+    }
+
+    #[test]
+    fn paths_through_crate_self_and_super_resolve() {
+        let (_dir, index) = index_of(
+            "use ephyra as e;\n\
+             pub mod reexports { pub use ::ephyra::generator as g; }\n\
+             mod a {\n\
+                 use super::e::generator;\n\
+                 #[generator]\n    fn via_super(v: &u8) -> bool { *v > 0 }\n\
+                 #[crate::reexports::g]\n    fn via_crate(v: &u8) -> bool { *v > 0 }\n\
+                 use ephyra::test as t;\n\
+                 #[self::t]\n    fn via_self(v: u8) -> bool { v < 255 }\n\
+             }\n",
+        );
+        assert_eq!(names(&index), ["via_crate", "via_self", "via_super"]);
+    }
+
+    #[test]
+    fn globs_bring_in_the_attributes_or_a_warning() {
+        let (_dir, index) = index_of(
+            "use ephyra::*;\n\
+             #[generator]\nfn from_ephyra(v: &u8) -> bool { *v > 0 }\n\
+             mod a {\n\
+                 use super::*;\n\
+                 #[generator]\n    fn from_the_parent(v: &u8) -> bool { *v > 0 }\n\
+             }\n\
+             mod b {\n\
+                 use other::*;\n\
+                 #[generator]\n    fn unknown(v: &u8) -> bool { *v > 0 }\n\
+             }\n",
+        );
+        assert_eq!(names(&index), ["from_ephyra", "from_the_parent"]);
+        assert!(index.warnings.iter().any(|w| w.contains("`unknown`")), "{:?}", index.warnings);
+    }
+
+    /// One module of a drawn crate: its parent, the lines it holds, and how
+    /// `ephyra` and the globs stand in it.
+    #[derive(Default)]
+    struct Drawn {
+        parent: Option<usize>,
+        lines: Vec<String>,
+        /// `use other as ephyra;`: here `ephyra` is another crate.
+        shadowed: bool,
+        /// A glob brings in another crate as `ephyra`: a bare `ephyra` here does
+        /// not compile.
+        ambiguous: bool,
+        /// The module's one glob import, if any: `ephyra`, `other` or `super`.
+        glob: Option<&'static str>,
+        /// Whether the module imports the name `generator` explicitly.
+        names_generator: bool,
+    }
+
+    /// A drawn function: its name, the attribute ephyra should see on it
+    /// (`test`, `generator`, or none), and whether `check` must warn that it
+    /// cannot tell.
+    struct Expected {
+        name: String,
+        which: Option<&'static str>,
+        warned: bool,
+    }
+
+    /// Draw a crate of inline modules whose functions spell their attributes
+    /// every way Rust allows, and decoys that are not ephyra's: the source,
+    /// and what each function is.
+    fn draw_crate(g: &mut ephyra::Source) -> (String, Vec<Expected>) {
+        let n = g.int(1usize..=5);
+        let mut modules: Vec<Drawn> = (0..n)
+            .map(|i| Drawn { parent: (i > 0).then(|| g.int(0..i)), ..Drawn::default() })
+            .collect();
+        // what each module names is fixed before its functions are drawn, so
+        // that no later `use` changes what an earlier function's attribute is
+        for m in &mut modules {
+            if g.int(0u8..5) == 0 {
+                m.shadowed = true;
+                m.lines.push("use other as ephyra;".into());
+            }
+            let globs: &[&'static str] = if m.parent.is_some() {
+                &["ephyra", "other", "super"]
+            } else {
+                &["ephyra", "other"]
+            };
+            if g.bool() {
+                let glob = globs[g.int(0..globs.len())];
+                m.glob = Some(glob);
+                let line = match glob {
+                    "ephyra" if m.shadowed => "use ::ephyra::*;",
+                    "ephyra" => "use ephyra::*;",
+                    "other" => "use other::*;",
+                    _ => "use super::*;",
+                };
+                m.lines.push(line.into());
+            }
+            if m.glob != Some("other") && g.int(0u8..4) == 0 {
+                m.names_generator = true;
+                m.lines.push("use other::generator;".into());
+            }
+        }
+        // `use super::*` brings in the parent's `use other as ephyra;` too, which
+        // makes a bare `ephyra` there ambiguous (rustc rejects it): such modules
+        // spell the crate `::ephyra`
+        for i in 1..n {
+            let p = modules[i].parent.unwrap();
+            if modules[i].glob == Some("super") && (modules[p].shadowed || modules[p].ambiguous) {
+                modules[i].ambiguous = true;
+            }
+        }
+        let depth = |modules: &[Drawn], mut m: usize| {
+            let mut d = 0;
+            while let Some(p) = modules[m].parent {
+                m = p;
+                d += 1;
+            }
+            d
+        };
+        // how a module names ephyra in a `use` it holds
+        let krate = |m: &Drawn| if m.shadowed || m.ambiguous { "::ephyra" } else { "ephyra" };
+        let (mut reexports, mut root_externs, mut expected) = (Vec::new(), Vec::new(), Vec::new());
+        let mut fresh = 0usize;
+        let mut fns: Vec<Vec<String>> = (0..n).map(|_| Vec::new()).collect();
+        for m in 0..n {
+            for _ in 0..g.int(1usize..=4) {
+                fresh += 1;
+                let name = format!("f{fresh}");
+                let alias = format!("a{fresh}");
+                let attr = ["test", "generator"][g.int(0usize..2)];
+                let (mut which, mut warned) = (Some(attr), false);
+                let route = g.int(0u8..14);
+                let spelled = match route {
+                    0 if modules[m].ambiguous => format!("::ephyra::{attr}"),
+                    0 => {
+                        if modules[m].shadowed {
+                            which = None;
+                        }
+                        format!("ephyra::{attr}")
+                    },
+                    1 => format!("::ephyra::{attr}"),
+                    2 => {
+                        let line = format!("use {}::{attr} as {alias};", krate(&modules[m]));
+                        modules[m].lines.push(line);
+                        alias
+                    },
+                    3 => {
+                        let k = krate(&modules[m]);
+                        let line = match g.int(0u8..3) {
+                            0 => format!("use {k} as {alias};"),
+                            1 => format!("use ::ephyra as {alias};"),
+                            _ => format!("use {k}::{{self as {alias}}};"),
+                        };
+                        modules[m].lines.push(line);
+                        format!("{alias}::{attr}")
+                    },
+                    4 => {
+                        root_externs.push(format!("extern crate ephyra as {alias};"));
+                        if g.bool() {
+                            format!("{alias}::{attr}")
+                        } else {
+                            format!("::{alias}::{attr}")
+                        }
+                    },
+                    5 | 6 if depth(&modules, m) > 0 => {
+                        let ups = g.int(1..=depth(&modules, m));
+                        let mut p = m;
+                        for _ in 0..ups {
+                            p = modules[p].parent.unwrap();
+                        }
+                        let line = format!("use {}::{attr} as {alias};", krate(&modules[p]));
+                        modules[p].lines.push(line);
+                        let path = format!("{}{alias}", "super::".repeat(ups));
+                        if route == 5 {
+                            modules[m].lines.push(format!("use {path};"));
+                            alias
+                        } else {
+                            path
+                        }
+                    },
+                    7 => {
+                        reexports.push(format!("pub use ::ephyra::{attr} as {alias};"));
+                        if g.bool() {
+                            modules[m].lines.push(format!("use crate::reexports::{alias};"));
+                            alias
+                        } else {
+                            format!("crate::reexports::{alias}")
+                        }
+                    },
+                    8 if attr == "generator"
+                        && modules[m].glob == Some("ephyra")
+                        && !modules[m].names_generator =>
+                    {
+                        "generator".into()
+                    },
+                    9 if modules[m].glob == Some("super") => {
+                        let p = modules[m].parent.unwrap();
+                        let line = format!("use {}::{attr} as {alias};", krate(&modules[p]));
+                        modules[p].lines.push(line);
+                        alias
+                    },
+                    // decoys
+                    10 if modules[m].names_generator => {
+                        which = None;
+                        "generator".into()
+                    },
+                    11 => {
+                        which = None;
+                        format!("other::{attr}")
+                    },
+                    12 if modules[m].glob == Some("other") => {
+                        (which, warned) = (None, true);
+                        "generator".into()
+                    },
+                    _ => {
+                        which = None;
+                        // under any glob that may bring in a `test` (`ephyra::*`, or
+                        // through `super::*`), a bare `#[test]` is ambiguous and does not
+                        // compile, so the decoy there is another crate's
+                        let bare = modules[m].glob.is_none();
+                        let decoy = if bare { "test" } else { "other::test" };
+                        fns[m].push(format!("#[{decoy}]\nfn {name}() {{}}"));
+                        expected.push(Expected { name, which, warned });
+                        continue;
+                    },
+                };
+                let signature = match attr {
+                    "test" => format!("fn {name}(v: u8) -> bool {{ v < 255 }}"),
+                    _ => format!("fn {name}(v: &u8) -> bool {{ *v > 0 }}"),
+                };
+                fns[m].push(format!("#[{spelled}]\n{signature}"));
+                expected.push(Expected { name, which, warned });
+            }
+        }
+        fn render(m: usize, modules: &[Drawn], fns: &[Vec<String>], out: &mut String) {
+            for line in modules[m].lines.iter().chain(&fns[m]) {
+                out.push_str(line);
+                out.push('\n');
+            }
+            for (child, drawn) in modules.iter().enumerate() {
+                if drawn.parent == Some(m) {
+                    out.push_str(&format!("mod m{child} {{\n"));
+                    render(child, modules, fns, out);
+                    out.push_str("}\n");
+                }
+            }
+        }
+        let mut source = root_externs.join("\n") + "\n";
+        source.push_str(&format!("pub mod reexports {{\n{}\n}}\n", reexports.join("\n")));
+        render(0, &modules, &fns, &mut source);
+        (source, expected)
+    }
+
+    /// The property: `check` finds every ephyra attribute, however the
+    /// source spells it (a path from the crate, a `use` with or without a
+    /// rename, `self`, `super` and `crate` paths, `extern crate`, a
+    /// re-export, a glob), and no attribute that is another crate's. When a
+    /// glob of another crate could supply a bare `generator`, it says it
+    /// cannot tell.
+    #[test]
+    fn check_finds_every_spelling_of_the_attributes() {
+        let mut g = ephyra::Source::new(125, 0);
+        for case in 0..300 {
+            let (source, expected) = draw_crate(&mut g);
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write(root, "tests/t.rs", &source);
+            let member = Member {
+                name: "demo".into(),
+                manifest_dir: root.to_path_buf(),
+                targets: vec![target(root, "test", "t", "tests/t.rs")],
+                ..Member::default()
+            };
+            let index = Index::of(&[member]);
+            for want in &expected {
+                let found = index.items.iter().find(|e| e.name == want.name).map(|e| {
+                    match e.kind {
+                        Kind::Property { .. } => "test",
+                        _ => "generator",
+                    }
+                });
+                let warned = index.warnings.iter().any(|w| w.contains(&format!("`{}`", want.name)));
+                assert!(
+                    found == want.which && warned == want.warned,
+                    "case {case}: `{}` should be {:?} (warned: {}), the index has {found:?} (warned: \
+                     {warned})\n{source}\n{:?}",
+                    want.name,
+                    want.which,
+                    want.warned,
+                    index.warnings
+                );
+            }
+            assert_eq!(index.items.len(), expected.iter().filter(|e| e.which.is_some()).count());
+        }
     }
 
     #[test]

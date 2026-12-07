@@ -89,9 +89,12 @@ Arguments after `--` go to cargo, e.g. `-- --features coverage`.
 
 The index is syntactic: a generator's predicate is resolved by the last
 segment of its path within the package, and an ambiguous or unknown name is
-reported, not guessed. An attribute imported with `use`, such as
-`use ephyra::generator;`, is recognized in the module that imports it. Glob
-imports are not followed. `cfg` is not evaluated, and functions a macro
+reported, not guessed. An attribute path is resolved as Rust resolves it:
+`use ephyra::generator;` and `#[generator]`, renames, `extern crate ephyra as
+e;`, paths through `crate`, `self` and `super`, re-exports, and `use
+ephyra::*;` or `use super::*;` are all found. A bare `#[generator]` that a
+glob of another crate (`use other::*;`) might supply gets a warning: write
+`#[ephyra::generator]` there. `cfg` is not evaluated, and functions a macro
 generates are not seen. `--list` warns about predicates that just return
 `true`.
 
