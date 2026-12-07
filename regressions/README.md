@@ -36,6 +36,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`dependent-shrink-ignores-discard`](dependent-shrink-ignores-discard) | #44 | shrink-support | Doğaç Eldenk | |
 | [`f32-bits-infinity-shrinks-to-itself`](f32-bits-infinity-shrinks-to-itself) | #47 | shrink-progress | Doğaç Eldenk | |
 | [`any-float-shrink-cycle`](any-float-shrink-cycle) | | shrink-termination | ephyra-agent | ephyra-agent |
+| [`vec-len-accepts-empty-range`](vec-len-accepts-empty-range) | #94 | generator-domain | David R. MacIver | Daniele |
 | [`names-sharing-a-file-replay-each-other`](names-sharing-a-file-replay-each-other) | #48 | replay-isolation | Doğaç Eldenk | Yusuf Eren Bozkurt (#136) |
 | [`hash-collection-replays-stale`](hash-collection-replays-stale) | #46 | replay-fidelity | Doğaç Eldenk | Bruno Volpato (#73) |
 | [`replay-mixes-map-entries`](replay-mixes-map-entries) | | replay-fidelity | Bruno Volpato | Bruno Volpato (#73) |
@@ -76,6 +77,9 @@ These properties catch the injected bugs.
 
 - [`every_builtin_generator_keeps_its_contract`](../crates/ephyra/tests/gen_contract.rs) catches
   the generator bugs (the first five rows, and `a-choice-runs-other-alternatives-hooks`).
+- [`every_builtin_generator_rejects_an_empty_range`](../crates/ephyra/tests/gen_contract.rs)
+  catches `vec-len-accepts-empty-range`: every built-in generator that takes a range panics
+  on a range with no values.
 - [`a_saved_failure_is_replayed_for_its_own_property_only`](../crates/ephyra/tests/replay_contract.rs)
   catches the replay bugs (the next eight), whatever drives the run that replays.
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)

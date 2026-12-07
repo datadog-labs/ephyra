@@ -19,6 +19,15 @@
 //! The generators and their arguments are drawn by ephyra itself, edges first. Every bug in
 //! `regressions/` whose class is a broken generator contract is caught by this one test;
 //! see CONTRIBUTING.md, "Bugs: a property for the class, and a regression entry".
+use std::{
+    fmt,
+    ops::Bound,
+    panic::{
+        AssertUnwindSafe,
+        catch_unwind,
+    },
+};
+
 use ephyra::{
     Config,
     Gen,
@@ -239,6 +248,84 @@ fn every_builtin_generator_keeps_its_contract() {
         // the generator's arguments come from their own source, so they shrink with the seed
         let mut args = Source::new(seed.rotate_left(17), size);
         match contract(&mut args, (seed, size)) {
+            Ok(()) => TestResult::Pass,
+            Err(why) => TestResult::fail(format!("{name}: {why}")),
+        }
+    })
+    .assert_passed();
+}
+
+/// An empty range of `T`, in one of the shapes Rust can write: a reversed inclusive range,
+/// an exclusive end at the start, an excluded start at the end, or an open side past the
+/// type's edge.
+fn empty_range<T: Int>(g: &mut Source) -> (Bound<T>, Bound<T>) {
+    let (lo, hi) = bounds::<T>(g);
+    match g.int(0u8..5) {
+        0 if lo < hi => (Bound::Included(hi), Bound::Included(lo)),
+        1 => (Bound::Excluded(lo), Bound::Included(lo)),
+        2 => (Bound::Excluded(lo), Bound::Excluded(lo)),
+        3 => (Bound::Unbounded, Bound::Excluded(T::MIN)),
+        4 => (Bound::Excluded(T::MAX), Bound::Unbounded),
+        _ => (Bound::Included(lo), Bound::Excluded(lo)),
+    }
+}
+
+/// `Ok` when `build` panics on `range`, as a builder must on a range with no values.
+fn rejects<R: fmt::Debug>(range: R, build: impl FnOnce(R)) -> Result<(), String> {
+    let shown = format!("{range:?}");
+    match catch_unwind(AssertUnwindSafe(|| build(range))) {
+        Ok(()) => Err(format!("accepted the empty range {shown}")),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Every built-in generator that takes a range, built from an empty one drawn from `g`.
+type Rejection = (&'static str, fn(&mut Source) -> Result<(), String>);
+
+const EMPTY_RANGES: &[Rejection] = &[
+    ("int::<u8>", |g| {
+        rejects(empty_range::<u8>(g), |r| {
+            let _ = gens::int(r);
+        })
+    }),
+    ("int::<i64>", |g| {
+        rejects(empty_range::<i64>(g), |r| {
+            let _ = gens::int(r);
+        })
+    }),
+    ("edges::<i32>", |g| {
+        rejects(empty_range::<i32>(g), |r| {
+            let _ = gens::edges(r);
+        })
+    }),
+    ("vec(int).len", |g| {
+        rejects(empty_range::<usize>(g), |r| {
+            let _ = gens::vec(gens::int(0u8..=9)).len(r);
+        })
+    }),
+    ("string_len", |g| {
+        rejects(empty_range::<usize>(g), |r| {
+            let _ = gens::string_len(gens::alphanumeric(), r);
+        })
+    }),
+    ("f64_range", |g| {
+        let (a, b) = (finite_f64(g), finite_f64(g));
+        if a == b {
+            return Ok(());
+        }
+        rejects(a.max(b)..=a.min(b), |r| {
+            let _ = gens::f64_range(r);
+        })
+    }),
+];
+
+#[test]
+fn every_builtin_generator_rejects_an_empty_range() {
+    let config = Config::default().seed(94).tests(600).no_regressions();
+    let case = (gens::int(0..EMPTY_RANGES.len()), gens::int(0u64..=u64::MAX));
+    check(&config, case, |(entry, seed)| {
+        let (name, rejects) = EMPTY_RANGES[entry];
+        match rejects(&mut Source::new(seed, 40)) {
             Ok(()) => TestResult::Pass,
             Err(why) => TestResult::fail(format!("{name}: {why}")),
         }
