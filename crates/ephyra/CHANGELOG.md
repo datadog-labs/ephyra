@@ -40,6 +40,17 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Fixed
 
+- `ephyra check` finds the attributes however they are imported (#125):
+  `use ephyra::generator;` with `#[generator]`, renames, `extern crate ephyra
+  as e;`, paths through `crate`, `self` and `super`, re-exports, and `use
+  ephyra::*;` or `use super::*;`. It used to know only the full path, so a
+  package that imported them was checked for nothing and passed. Where a glob
+  of another crate may supply a bare `#[generator]`, it warns. By lupodevelop
+  (#155), extended here.
+- `#[ephyra::test]` and `#[ephyra::generator]` emit `#[::core::prelude::v1::test]`
+  rather than `#[test]`, which resolved through the caller's imports: under
+  `use ephyra::*;` or `use ephyra::test;`, every property failed to compile
+  ("needs at least one parameter").
 - A partial `EPHYRA_CONFIG` file overrides only the settings it names, at any
   depth (`{"shrink": {"max_steps": 5}}` keeps `no_shrink()`); `null` clears an
   optional setting. A file with only `{"max_size": 5}` used to reset the tests,
@@ -189,6 +200,10 @@ All notable changes to `ephyra` are documented here. The format follows
   gives up), must end, fail if and only if an input failed, pass only on
   evidence, and never abort on a discard. It catches each of the runner bugs
   above.
+- `ephyra-cli`, `check_finds_every_spelling_of_the_attributes`: over drawn
+  crates whose functions spell the attributes every way Rust allows, and
+  decoys that are another crate's, the index holds exactly ephyra's. Its
+  expected answers agree with rustc's expansion of 100 drawn crates.
 - `tests/report_contract.rs`: one property, what a report says is true: a
   failing report's message is what the property does on the counterexample,
   which fails the way the found input did; its replay point and seed reproduce

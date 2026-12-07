@@ -1,0 +1,24 @@
+{
+ "id": "check-ignores-imported-attributes",
+ "title": "`ephyra check` does not see attributes imported with `use`",
+ "class": "cli-index",
+ "symptom": "soundness-false-pass",
+ "issue": 125,
+ "cause": "The index matched attributes by their written path only, so `use ephyra::generator;` with `#[generator]` was not ephyra's to it: check found nothing, ran nothing and exited 0.",
+ "reported_by": "David R. MacIver (@DRMacIver), #125",
+ "fixed_by": "lupodevelop (#155)",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::check_finds_every_spelling_of_the_attributes"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::attributes_are_recognized_under_the_names_a_use_gives_them"
+  }
+ ]
+}

@@ -968,7 +968,9 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
         let metrics = metrics_or_none(metrics.as_ref());
         quote! {
             #(#cfg)*
-            #[test]
+            // The full path: `test` alone would be whatever the caller imports
+            // under that name, ephyra's own under `use ephyra::*`.
+            #[::core::prelude::v1::test]
             #[ignore = "run by `ephyra check`"]
             fn #check() {
                 #inner
@@ -987,7 +989,9 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
 
     Ok(quote! {
         #(#attrs)*
-        #[test]
+        // The full path: `test` alone would be whatever the caller imports
+        // under that name, ephyra's own under `use ephyra::*`.
+        #[::core::prelude::v1::test]
         #vis fn #name() {
             #inner
             let __config = {
@@ -1124,6 +1128,37 @@ mod tests {
                 args.swap(i - 1, i);
                 assert_eq!(expand(&args.join(", "), item).unwrap(), first, "{args:?}");
             }
+        }
+    }
+
+    /// Whatever the caller imports, the expansion's own attributes mean what
+    /// they say: it names the test attribute by its full path, so under
+    /// `use ephyra::*` or `use ephyra::test` the test it emits is not handed to
+    /// `ephyra::test` again (which fails: the emitted test has no parameters).
+    #[::core::prelude::v1::test]
+    fn expansions_name_the_test_attribute_by_its_full_path() {
+        let properties = [
+            ("", "fn p(x: u8) {}"),
+            ("tests = 5, seed = 1", "fn p(x: u8, y: String) -> bool { true }"),
+            ("config = suite()", "fn p(x: u8) -> TestResult { todo!() }"),
+            ("gen = bytes()", "fn p(x: Vec<u8>) -> Result<(), String> { Ok(()) }"),
+            ("", "#[cfg(unix)] fn p(#[ephyra(gen = bytes())] x: u8) -> TestResult { todo!() }"),
+        ];
+        let generators = [
+            ("", "fn valid(t: &u8) -> bool { true }"),
+            ("", "fn bytes() -> impl Gen<Value = u8> { gens::int(0u8..=9) }"),
+            ("valid", "fn bytes() -> impl Gen<Value = u8> { gens::int(0u8..=9) }"),
+            ("valid, metrics = m", "fn bytes() -> impl Gen<Value = u8> { gens::int(0u8..=9) }"),
+        ];
+        let expansions = properties.iter().map(|(args, item)| expand(args, item).unwrap()).chain(
+            generators.iter().map(|(args, item)| {
+                generator_attr::expand(syn::parse_str(args).unwrap(), syn::parse_str(item).unwrap())
+                    .unwrap()
+                    .to_string()
+            }),
+        );
+        for expanded in expansions {
+            assert!(!expanded.contains("# [test]"), "a bare #[test]: {expanded}");
         }
     }
 

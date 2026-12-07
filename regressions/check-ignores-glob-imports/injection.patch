@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra-cli/src/index.rs b/crates/ephyra-cli/src/index.rs
+--- a/crates/ephyra-cli/src/index.rs
++++ b/crates/ephyra-cli/src/index.rs
+@@ -589,7 +589,7 @@
+                 collect_imports(tree, prefix, scope);
+             }
+         },
+-        UseTree::Glob(_) => scope.globs.push(prefix.clone()),
++        UseTree::Glob(_) => {},
+     }
+ }
+ 

@@ -1,0 +1,14 @@
+diff --git a/crates/ephyra-macros/src/lib.rs b/crates/ephyra-macros/src/lib.rs
+--- a/crates/ephyra-macros/src/lib.rs
++++ b/crates/ephyra-macros/src/lib.rs
+@@ -989,9 +989,7 @@
+ 
+     Ok(quote! {
+         #(#attrs)*
+-        // The full path: `test` alone would be whatever the caller imports
+-        // under that name, ephyra's own under `use ephyra::*`.
+-        #[::core::prelude::v1::test]
++        #[test]
+         #vis fn #name() {
+             #inner
+             let __config = {
