@@ -54,6 +54,8 @@ use ephyra::{
     },
 };
 
+mod common;
+
 /// A fresh directory per case.
 fn scratch(tag: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -99,7 +101,8 @@ fn ops() -> impl Gen<Value = Vec<Op>> {
 #[test]
 fn a_saved_failure_is_replayed_for_its_own_property_only() {
     // The store, against a model: name -> entries in order, one per (seed, iteration).
-    let config = Config::default().seed(48).tests(400).no_regressions();
+    let config =
+        Config::default().seed(common::seed(48)).tests(common::scaled(400)).no_regressions();
     check(&config, (names(), ops()), |(names, ops)| {
         let dir = scratch("store");
         let mut model: HashMap<String, Vec<(u64, u64, String)>> = HashMap::new();
@@ -157,13 +160,13 @@ fn a_saved_failure_is_replayed_for_its_own_property_only() {
     // End to end: a failure one run saves, the next run replays. A plain loop over the
     // kinds of input and a few seeds, not a nested `check`: a `check` inside a property
     // deadlocks on instrumented builds (#61).
-    let mut seeds = Source::new(46, 0);
+    let mut seeds = Source::new(common::seed(46), 0);
     for (kind, replays) in INPUTS {
-        for _ in 0..8 {
+        for _ in 0..common::scaled(8) {
             let seed = seeds.int(0u64..=u64::MAX);
             if let Err(why) = replays(seed) {
                 let driver = DRIVERS[driver_for(seed)];
-                panic!("{kind}, seed {seed}, run 2 driven by {driver}: {why}");
+                panic!("{kind}, seed {seed}, run 2 driven by {driver}: {why}{}", common::rerun());
             }
         }
     }

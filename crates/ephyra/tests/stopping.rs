@@ -224,3 +224,30 @@ fn the_targeted_phase_keeps_the_runs_discard_limit() {
         report.discarded
     );
 }
+
+/// Found by the targeted search on its own pull request: the loops check the discard limit
+/// before each input, so a discard on the last one went unchecked, and this run passed with
+/// 41 discards under a limit of 40.
+#[test]
+fn a_discard_on_the_last_input_still_counts_against_the_limit() {
+    const DISCARDS: [bool; 16] = [
+        true, false, true, false, false, false, true, true, true, false, false, false, false,
+        false, false, false,
+    ];
+    let config = Config::default()
+        .seed(6_664_876_597_774_349_939)
+        .tests(40)
+        .max_discard_ratio(1.0)
+        .failures(3)
+        .no_regressions();
+    let report = check(&config, ephyra::gens::int(0u32..16), |x: u32| {
+        ephyra::target(f64::from(x));
+        if DISCARDS[x as usize] { TestResult::discard("skip") } else { TestResult::Pass }
+    });
+    assert!(
+        report.status != Status::Passed || report.discarded <= 40,
+        "{:?} with {} discards",
+        report.status,
+        report.discarded
+    );
+}
