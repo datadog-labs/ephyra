@@ -85,7 +85,9 @@ pub(crate) fn expand(args: Args, func: ItemFn) -> syn::Result<TokenStream> {
         #func
 
         #(#cfg)*
-        #[test]
+        // The full path: `test` alone would be whatever the caller imports
+        // under that name, ephyra's own under `use ephyra::*`.
+        #[::core::prelude::v1::test]
         #[ignore = "run by `ephyra check`"]
         fn #check() {
             let __report = ::ephyra::__check_generator(

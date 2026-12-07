@@ -1,0 +1,24 @@
+{
+ "id": "check-misses-relative-paths",
+ "title": "`ephyra check` does not see attributes reached through `crate`, `self` or `super`",
+ "class": "cli-index",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "Paths starting with `crate`, `self` or `super` were matched literally instead of resolved through the module they name, so `use super::e::generator;` or `#[crate::reexports::g]` was silently skipped.",
+ "reported_by": "code review of #155",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::check_finds_every_spelling_of_the_attributes"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::paths_through_crate_self_and_super_resolve"
+  }
+ ]
+}
