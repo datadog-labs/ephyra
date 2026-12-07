@@ -13,6 +13,7 @@ use crate::config::CoverageTarget;
 use super::{
     counters::{
         Delta,
+        Function,
         Functions,
     },
     locate::same_file,
@@ -41,8 +42,8 @@ pub struct TargetOutcome {
 
 struct State {
     outcome: TargetOutcome,
-    /// (function index, file index, line) triples inside the target whose
-    /// innermost region belongs to that function.
+    /// (function index, file index, line) triples to check for each input.
+    /// Only functions with counters can hit a target.
     lines: Vec<(usize, usize, u32)>,
 }
 
@@ -52,15 +53,22 @@ pub(crate) struct Targets {
     states: Vec<State>,
     /// Function index to the targets it belongs to.
     by_function: BTreeMap<usize, Vec<usize>>,
+    /// Functions without code in the binary that own target lines.
+    absent: Vec<Function>,
 }
 
 impl Targets {
-    /// Resolve targets to lines and functions; `None` without a mapping.
-    pub fn resolve(targets: Vec<CoverageTarget>) -> Option<Targets> {
+    /// Resolve targets to lines and functions; `None` without a mapping. A
+    /// function without code in the binary counts only when it is of the crate
+    /// of the normalized `filter`: a target's file is matched by the end of its
+    /// path, and every dependency has a `src/lib.rs`.
+    pub fn resolve(targets: Vec<CoverageTarget>, filter: &str) -> Option<Targets> {
         let mapping = Mapping::get()?;
         let all = Functions::get().all();
         let mut states = Vec::with_capacity(targets.len());
         let mut by_function: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut absent = BTreeMap::new();
+        let absent_in_crate = Functions::get().absent_in(filter);
         for target in targets {
             let mut state = State {
                 outcome: TargetOutcome {
@@ -80,12 +88,12 @@ impl Targets {
                 .filter(|(_, f)| same_file(f, &target.file))
                 .map(|(i, _)| i)
                 .collect();
-            if files.is_empty() {
+            let range = target.begin_line..=target.end_line;
+            if files.is_empty() || range.is_empty() {
                 states.push(state);
                 continue;
             }
-            let range = target.begin_line..=target.end_line;
-            for (fi, function) in all.iter().enumerate() {
+            for (fi, function) in all.iter().chain(absent_in_crate.iter()).enumerate() {
                 let Some(mapped) = mapping.function(function.name_ref, function.func_hash) else {
                     continue;
                 };
@@ -96,6 +104,11 @@ impl Targets {
                         && *range.start() <= region.end_line
                 });
                 if !overlaps {
+                    continue;
+                }
+                if fi >= all.len() {
+                    state.outcome.functions.push(function.name.clone());
+                    absent.entry(fi).or_insert_with(|| function.clone());
                     continue;
                 }
                 // The lines of the target this function owns; a nested closure
@@ -114,12 +127,18 @@ impl Targets {
             }
             states.push(state);
         }
-        Some(Targets { mapping, states, by_function })
+        Some(Targets { mapping, states, by_function, absent: absent.into_values().collect() })
     }
 
-    /// The functions that own target lines, for the tracked set.
+    /// The functions with code in the binary that own target lines, for the
+    /// tracked set.
     pub fn functions(&self) -> Vec<usize> {
         self.by_function.keys().copied().collect()
+    }
+
+    /// The functions without code in the binary that own target lines.
+    pub fn absent(&self) -> &[Function] {
+        &self.absent
     }
 
     /// The targets that matched no instrumented code.
