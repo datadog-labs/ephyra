@@ -8,10 +8,12 @@
 //!
 //! The walk starts at every library and integration-test target, follows
 //! `mod name;` declarations (honoring `#[path]`) and inline modules, and
-//! recognizes the attributes by path, also inside `cfg_attr`. It does not
-//! evaluate `cfg` or expand macros, and it resolves a generator's predicate by
-//! the last segment of its path within the package: an ambiguous or unknown
-//! name is reported, never guessed.
+//! recognizes the attributes by path, also inside `cfg_attr` and under the
+//! names a `use` in the same module gives `ephyra` or the attributes (glob
+//! imports are not followed). It does not evaluate `cfg` or expand macros,
+//! and it resolves a generator's predicate by the last segment of its path
+//! within the package: an ambiguous or unknown name is reported, never
+//! guessed.
 
 use std::{
     collections::{
@@ -42,6 +44,7 @@ use {
         Token,
         Type,
         TypeParamBound,
+        UseTree,
         punctuated::Punctuated,
         visit::Visit,
     },
@@ -233,9 +236,15 @@ impl Walk<'_> {
     }
 
     fn items(&mut self, items: &[Item], file: &Path, module: &[String], children: &Path) {
+        let mut imports = Imports::new();
+        for item in items {
+            if let Item::Use(declaration) = item {
+                collect_imports(&declaration.tree, &mut Vec::new(), &mut imports);
+            }
+        }
         for item in items {
             match item {
-                Item::Fn(function) => self.function(function, file, module),
+                Item::Fn(function) => self.function(function, file, module, &imports),
                 Item::Mod(declaration) => {
                     let name = declaration.ident.to_string();
                     let mut inner = module.to_vec();
@@ -286,8 +295,8 @@ impl Walk<'_> {
         }
     }
 
-    fn function(&mut self, function: &ItemFn, file: &Path, module: &[String]) {
-        let Some((which, args)) = ephyra_attribute(&function.attrs) else { return };
+    fn function(&mut self, function: &ItemFn, file: &Path, module: &[String], imports: &Imports) {
+        let Some((which, args)) = ephyra_attribute(&function.attrs, imports) else { return };
         let kind = match which {
             Which::Test => property(function, &args),
             Which::Generator => generator(function, &args),
@@ -320,23 +329,63 @@ enum Which {
     Generator,
 }
 
+/// The names a module's `use` items bring in, each with the path it stands
+/// for: `use ephyra::generator as g;` maps `g` to `ephyra::generator`.
+type Imports = BTreeMap<String, Vec<String>>;
+
+/// Add the names `tree` imports under `prefix` to `imports`. Glob imports
+/// add nothing.
+fn collect_imports(tree: &UseTree, prefix: &mut Vec<String>, imports: &mut Imports) {
+    let mut add = |name: &syn::Ident, alias: &syn::Ident, prefix: &[String]| {
+        let mut path = prefix.to_vec();
+        if name != "self" {
+            path.push(name.to_string());
+        }
+        if !path.is_empty() {
+            let alias =
+                if alias == "self" { path.last().unwrap().clone() } else { alias.to_string() };
+            imports.insert(alias, path);
+        }
+    };
+    match tree {
+        UseTree::Path(step) => {
+            prefix.push(step.ident.to_string());
+            collect_imports(&step.tree, prefix, imports);
+            prefix.pop();
+        },
+        UseTree::Name(name) => add(&name.ident, &name.ident, prefix),
+        UseTree::Rename(rename) => add(&rename.ident, &rename.rename, prefix),
+        UseTree::Group(group) => {
+            for tree in &group.items {
+                collect_imports(tree, prefix, imports);
+            }
+        },
+        UseTree::Glob(_) => {},
+    }
+}
+
 /// The first `ephyra::test` or `ephyra::generator` attribute, also
-/// inside `cfg_attr(condition, ...)`, with its arguments.
-fn ephyra_attribute(attrs: &[Attribute]) -> Option<(Which, Vec<Meta>)> {
+/// inside `cfg_attr(condition, ...)` or under a name from `imports`, with its
+/// arguments.
+fn ephyra_attribute(attrs: &[Attribute], imports: &Imports) -> Option<(Which, Vec<Meta>)> {
     attrs.iter().find_map(|attribute| {
         if attribute.path().is_ident("cfg_attr") {
             let nested =
                 attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated).ok()?;
-            nested.iter().skip(1).find_map(recognize)
+            nested.iter().skip(1).find_map(|meta| recognize(meta, imports))
         } else {
-            recognize(&attribute.meta)
+            recognize(&attribute.meta, imports)
         }
     })
 }
 
-fn recognize(meta: &Meta) -> Option<(Which, Vec<Meta>)> {
-    let segments: Vec<String> =
-        meta.path().segments.iter().map(|segment| segment.ident.to_string()).collect();
+fn recognize(meta: &Meta, imports: &Imports) -> Option<(Which, Vec<Meta>)> {
+    let mut segments = meta.path().segments.iter().map(|segment| segment.ident.to_string());
+    let first = segments.next()?;
+    let segments: Vec<String> = match imports.get(&first) {
+        Some(path) => path.iter().cloned().chain(segments).collect(),
+        None => std::iter::once(first).chain(segments).collect(),
+    };
     let which = match segments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["ephyra", "test"] => Which::Test,
         ["ephyra", "generator"] => Which::Generator,
@@ -761,6 +810,49 @@ mod tests {
         assert_eq!(pairing.unresolved.len(), 1);
         assert_eq!(pairing.unresolved[0].0.name, "orphan");
         assert!(pairing.unresolved[0].1.contains("`missing`"));
+    }
+
+    #[test]
+    fn attributes_are_recognized_under_the_names_a_use_gives_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "tests/t.rs",
+            "use ephyra::{gens, Gen, generator};\n\
+             use ephyra::test as property;\n\
+             use ::ephyra as e;\n\
+             #[generator]\nfn positive(v: &u8) -> bool { *v > 0 }\n\
+             #[generator(positive)]\nfn positive_bytes() -> impl Gen<Value = u8> { gens::int(1u8..=255) }\n\
+             #[property]\nfn renamed(v: u8) -> bool { v < 255 }\n\
+             #[cfg_attr(all(), e::generator)]\nfn through_the_crate(v: &u16) -> bool { *v > 0 }\n\
+             mod inner {\n\
+                 #[generator]\n    fn not_imported_here(v: &u8) -> bool { *v > 0 }\n\
+                 #[test]\n    fn plain() {}\n\
+             }\n\
+             mod other {\n\
+                 use crate::helpers::generator;\n\
+                 #[generator]\n    fn someone_elses(v: &u8) -> bool { *v > 0 }\n\
+             }\n",
+        );
+        let member = Member {
+            name: "demo".into(),
+            manifest_dir: root.to_path_buf(),
+            targets: vec![target(root, "test", "t", "tests/t.rs")],
+            ..Member::default()
+        };
+        let index = Index::of(&[member]);
+        let mut names: Vec<&str> = index.items.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["positive", "positive_bytes", "renamed", "through_the_crate"]);
+        assert!(matches!(entry(&index, "renamed").kind, Kind::Property { .. }));
+        let pairing = index.pairing();
+        let paired: Vec<(&str, &str)> = pairing
+            .predicates
+            .iter()
+            .map(|(g, p)| (index.items[*g].name.as_str(), index.items[*p].name.as_str()))
+            .collect();
+        assert_eq!(paired, [("positive_bytes", "positive")]);
     }
 
     #[test]

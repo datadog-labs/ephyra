@@ -89,7 +89,9 @@ Arguments after `--` go to cargo, e.g. `-- --features coverage`.
 
 The index is syntactic: a generator's predicate is resolved by the last
 segment of its path within the package, and an ambiguous or unknown name is
-reported, not guessed. `cfg` is not evaluated, and functions a macro
+reported, not guessed. An attribute imported with `use`, such as
+`use ephyra::generator;`, is recognized in the module that imports it. Glob
+imports are not followed. `cfg` is not evaluated, and functions a macro
 generates are not seen. `--list` warns about predicates that just return
 `true`.
 
