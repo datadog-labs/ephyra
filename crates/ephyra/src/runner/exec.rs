@@ -17,6 +17,8 @@ use std::{
     time::Instant,
 };
 
+use rustc_hash::FxHashSet;
+
 use {
     super::{
         Outcome,
@@ -56,6 +58,9 @@ use {
 pub(super) struct Exec<P> {
     pub(super) property: P,
     pub(super) coverage: CoverageState,
+    /// External novelty keys seen so far via [`crate::observe_novelty`] and
+    /// [`crate::observe_novelty_weighted`].
+    pub(super) external_novelty: FxHashSet<u64>,
     /// Where each evaluated input goes: the observation file, when
     /// `Config::report.observations` is set, and the installed sinks.
     pub(super) sinks: Vec<Box<dyn crate::sink::RunSink>>,
@@ -81,6 +86,8 @@ pub(super) struct Ran {
     pub(super) elapsed: std::time::Duration,
     /// See [`Tested::novelty`].
     pub(super) novelty: u32,
+    /// See [`Tested::novelty_weight`].
+    pub(super) novelty_weight: f64,
     /// How it failed, when it did.
     pub(super) signature: Option<Signature>,
 }
@@ -113,6 +120,18 @@ impl<P> Exec<P> {
         let elapsed = started.elapsed();
         let signature = self.signature(&result, observed.signature.take(), kept.as_ref());
         let covered = self.coverage.end(before, &result, observing);
+        let mut ext_novel = 0u32;
+        let mut ext_weight = 0.0f64;
+        if shrinking.is_none() && matches!(result, Ok(Outcome::Pass)) {
+            for &(key, weight) in &observed.novelty_keys {
+                if self.external_novelty.insert(key) {
+                    ext_novel = ext_novel.saturating_add(1);
+                    ext_weight += weight;
+                }
+            }
+        }
+        let novelty = covered.novelty.saturating_add(ext_novel);
+        let novelty_weight = f64::from(covered.novelty) + ext_weight;
         if observing {
             let (status, reason) = case_status(&result);
             self.emit(&crate::sink::TestCase {
@@ -134,7 +153,7 @@ impl<P> Exec<P> {
                 shrink_accepted: shrinking.map(|s| signature.as_ref() == Some(s)),
             });
         }
-        Ran { result, observed, elapsed, novelty: covered.novelty, signature }
+        Ran { result, observed, elapsed, novelty, novelty_weight, signature }
     }
 
     /// How `result` failed, if it did: its kind and panic site, or, when
@@ -275,6 +294,7 @@ pub(super) enum Verdict {
 pub struct Tested {
     pub(super) verdict: Verdict,
     pub(super) novelty: u32,
+    pub(super) novelty_weight: f64,
     pub(super) score: Option<f64>,
     pub(super) elapsed: std::time::Duration,
 }
@@ -301,11 +321,17 @@ impl Tested {
         self.novelty > 0
     }
 
-    /// How many counters, hit-count classes of a counter, or coverage
-    /// targets the input reached for the first time in this run: the size
-    /// of its novelty. Zero without coverage.
+    /// How many counters, hit-count classes of a counter, coverage targets, or
+    /// external novelty keys the input reached for the first time in this run:
+    /// the size of its novelty. Zero without coverage or external novelty.
     pub fn novelty(&self) -> u32 {
         self.novelty
+    }
+
+    /// Weighted sum of newly discovered external novelty keys and coverage
+    /// counters for this input.
+    pub fn novelty_weight(&self) -> f64 {
+        self.novelty_weight
     }
 
     /// How long the property took on the input.
@@ -504,7 +530,7 @@ where
             self.tested = input.made().map(|made| (hash, made));
         }
         let at = input.at(input.origin.as_str());
-        let Ran { result, observed, elapsed, novelty, signature } =
+        let Ran { result, observed, elapsed, novelty, novelty_weight, signature } =
             self.run_property(input.value.clone(), at);
         let limit = self.config.report.truncate_debug_at;
         let (value, point) = (&input.value, input.point);
@@ -528,7 +554,11 @@ where
                         provenance,
                     );
                 }
-                (Tested { verdict: Verdict::Passed, novelty, score, elapsed }, None, None)
+                (
+                    Tested { verdict: Verdict::Passed, novelty, novelty_weight, score, elapsed },
+                    None,
+                    None,
+                )
             },
             Ok(Outcome::Discard(reason)) => {
                 let unrecorded = if record {
@@ -537,14 +567,26 @@ where
                 } else {
                     Some(reason)
                 };
-                let tested = Tested { verdict: Verdict::Discarded, novelty, score: None, elapsed };
+                let tested = Tested {
+                    verdict: Verdict::Discarded,
+                    novelty,
+                    novelty_weight,
+                    score: None,
+                    elapsed,
+                };
                 (tested, None, unrecorded)
             },
             result => {
                 let signature = signature.expect("failures have a signature");
                 let found = Found { input: input.clone(), result, signature };
                 (
-                    Tested { verdict: Verdict::Failed, novelty, score: None, elapsed },
+                    Tested {
+                        verdict: Verdict::Failed,
+                        novelty,
+                        novelty_weight,
+                        score: None,
+                        elapsed,
+                    },
                     Some(found),
                     None,
                 )

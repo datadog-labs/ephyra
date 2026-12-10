@@ -29,6 +29,7 @@ use std::{
 use {
     rand_chacha::ChaCha8Rng,
     rand_core::SeedableRng,
+    rustc_hash::FxHashSet,
 };
 
 #[cfg(feature = "coverage")]
@@ -337,7 +338,13 @@ where
             stats: Stats::new(config.report.samples),
             config,
             generator,
-            exec: Exec { property, coverage: CoverageState::default(), sinks, naming },
+            exec: Exec {
+                property,
+                coverage: CoverageState::default(),
+                external_novelty: FxHashSet::default(),
+                sinks,
+                naming,
+            },
             report,
             started: Instant::now(),
             overtime: false,

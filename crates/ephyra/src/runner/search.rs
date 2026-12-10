@@ -135,14 +135,20 @@ where
             return false;
         }
         let guided = self.guided();
-        let by_score = tested.score.is_some_and(|s| self.pool.improves(s));
-        if by_score {
+        let novel = tested.novel() && guided;
+        let effective_score = match (tested.score, novel) {
+            (Some(s), true) => s + tested.novelty_weight,
+            (Some(s), false) => s,
+            (None, true) => tested.novelty_weight,
+            (None, false) => 0.0,
+        };
+        if novel {
             self.note_seed(&value);
-            self.pool.add(value, tested.score.unwrap_or(0.0));
+            self.pool.add_forced(value, effective_score);
             true
-        } else if tested.novel() && guided {
+        } else if tested.score.is_some_and(|_| self.pool.improves(effective_score)) {
             self.note_seed(&value);
-            self.pool.add_forced(value, tested.score.unwrap_or(0.0));
+            self.pool.add(value, effective_score);
             true
         } else {
             false
