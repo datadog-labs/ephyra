@@ -112,6 +112,11 @@ These properties catch the injected bugs.
 
 For a test that reads LLVM coverage counters, set `"features": "coverage"` and `"instrumented": true` in its `oracles` or `regression` entry. The runner builds that test binary with `-C instrument-coverage` and uses one test thread.
 
+When a test name occurs in different builds, the matrix and JSON report show their flags.
+Each entry must be caught by its own build. Only the instrumented verdict property checks
+the wait for the coverage lock. To run both builds together, use
+`python3 regressions/run.py --matrix coverage-setup-uses-run-time targeted-phase-ignores-discard-limit`.
+
 ## Adding a bug
 
 1. Find the property for the bug's class, or write it, against the buggy code. See it fail.
