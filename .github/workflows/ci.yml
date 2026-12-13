@@ -163,8 +163,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ hashFiles('examples/synthesis/*/Cargo.toml', 'examples/synthesis/*/Cargo.lock') }}
       # The exercises have no generators yet; CI only keeps them building.
       - run: |
+          # Keep separate lockfiles but compile common dependencies once in the cached target.
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
           for project in positive ordered-pair sorted-vec; do
             cargo test --no-run --locked --manifest-path "examples/synthesis/$project/Cargo.toml"
           done
