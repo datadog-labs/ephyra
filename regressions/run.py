@@ -8,6 +8,10 @@
     python3 regressions/run.py --matrix        also run every entry's oracles on every injection
     python3 regressions/run.py --check         only check that every injection applies and reverses
     python3 regressions/run.py --json FILE     write the results as JSON too
+    python3 regressions/run.py --platform-only only the entries whose "os" is this platform
+
+An entry with an "os" field ("linux", "macos", "windows") is a bug that shows only there: on
+other platforms its injection must still apply, but its tests are not run.
 
 The library is copied (crates/, the workspace files) to a scratch directory, so the working
 tree is never touched and uncommitted changes are tested as they are. Builds share
@@ -28,6 +32,9 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HERE = ROOT / "regressions"
+# A test that fails, or whose binary dies while it runs, did not pass.
+FAILING = ("FAILED", "crashed")
+PLATFORM = "windows" if sys.platform.startswith("win") else "macos" if sys.platform == "darwin" else "linux"
 COPY = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "crates"]
 TARGET_DIR = ROOT / "target" / "regressions"
 RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)", re.M)
@@ -93,7 +100,7 @@ def selector(t):
 
 def run_tests(tree, tests, log):
     """Run tests (dicts with package/target/name), grouped by binary. Returns
-    ({name: "ok" | "FAILED" | "missing"}, build_ok)."""
+    ({name: "ok" | "FAILED" | "crashed" | "missing"}, build_ok)."""
     groups = {}
     for t in tests:
         key = (tuple(selector(t)), t.get("instrumented", False))
@@ -117,6 +124,15 @@ def run_tests(tree, tests, log):
                              cwd=tree, env=env, capture_output=True, text=True)
         log.write(run.stdout + run.stderr)
         seen = dict(RESULT.findall(run.stdout))
+        if run.returncode != 0 and any(n not in seen for n in names):
+            # The binary died (an abort ends every test after it): run the rest one at a
+            # time, so each gets its own verdict.
+            for n in [n for n in names if n not in seen]:
+                alone = subprocess.run(["cargo", "test", *sel, "--", "--exact", n],
+                                       cwd=tree, env=env, capture_output=True, text=True)
+                log.write(alone.stdout + alone.stderr)
+                verdict = dict(RESULT.findall(alone.stdout)).get(n)
+                seen[n] = verdict or ("crashed" if alone.returncode != 0 else "missing")
         for n in names:
             results[n] = seen.get(n, "missing")
     return results, built
@@ -129,8 +145,12 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--json")
     ap.add_argument("--keep", action="store_true", help="keep the scratch copy and its logs")
+    ap.add_argument("--platform-only", action="store_true",
+                    help="only the entries whose \"os\" is this platform")
     args = ap.parse_args()
     metas = entries(args.ids)
+    if args.platform_only:
+        metas = [m for m in metas if m.get("os") == PLATFORM]
     scratch = pathlib.Path(tempfile.mkdtemp(prefix="ephyra-regressions-"))
     tree = scratch / "tree"
     tree.mkdir()
@@ -160,6 +180,10 @@ def main():
     if args.check:
         return finish(problems, report, args, scratch, log)
 
+    elsewhere = [m for m in metas if m.get("os", PLATFORM) != PLATFORM]
+    for m in elsewhere:
+        print(f"{m['id']}: skipped (shows only on {m['os']})")
+    metas = [m for m in metas if m not in elsewhere]
     every = {t["name"]: t for m in metas for _, t in tests_of(m)}
     # 2. Fix soundness: on the clean tree every oracle and regression test passes.
     t0 = time.time()
@@ -183,8 +207,8 @@ def main():
         finally:
             git_apply(tree, patch, "-R")
         own = {t["name"] for _, t in tests_of(m, ("oracles",))}
-        caught = sorted(n for n, r in res.items() if r == "FAILED")
-        missed = sorted(n for n in own if res.get(n) != "FAILED")
+        caught = sorted(n for n, r in res.items() if r in FAILING)
+        missed = sorted(n for n in own if res.get(n) not in FAILING)
         report["entries"][m["id"]] = {"results": res, "caught_by": caught, "built": built}
         status = "CAUGHT" if not missed else ("BUILD FAILED" if not built else "MISSED")
         print(f"{m['id']}: {status} ({time.time() - t0:.0f}s); failing: {', '.join(caught) or 'none'}")
@@ -204,7 +228,7 @@ def finish(problems, report, args, scratch, log):
         for eid, e in report["entries"].items():
             print(f"  {eid}")
             for n in names:
-                if e["results"].get(n) == "FAILED":
+                if e["results"].get(n) in FAILING:
                     print(f"    X {n}")
     for p in problems:
         print("PROBLEM:", p)

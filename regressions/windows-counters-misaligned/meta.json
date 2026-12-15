@@ -1,0 +1,32 @@
+{
+ "id": "windows-counters-misaligned",
+ "title": "On Windows, counters are read seven bytes early",
+ "class": "coverage-counts",
+ "symptom": "crash",
+ "issue": null,
+ "os": "windows",
+ "cause": "On Windows MSVC the profile runtime's counter section starts just past a one-byte marker, and the linker puts the first counter at the next multiple of 8. Reading from the reported start aborts a debug build at the first snapshot, and in a release build 5 calls read as 5 << 56 and 256 calls as a hit on the next counter. Elsewhere the start is already aligned, so the injection shows only on Windows.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #79",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #79",
+ "oracles": [
+  {
+   "target": "test:coverage",
+   "name": "what_coverage_says_is_true",
+   "features": "coverage",
+   "instrumented": true
+  }
+ ],
+ "regression": [
+  {
+   "target": "lib",
+   "features": "coverage",
+   "name": "coverage::counters::tests::the_first_counter_is_the_next_multiple_of_8"
+  },
+  {
+   "target": "lib",
+   "features": "coverage",
+   "name": "coverage::counters::tests::counts_are_exact",
+   "instrumented": true
+  }
+ ]
+}
