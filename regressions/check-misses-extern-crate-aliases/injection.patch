@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra-cli/src/index.rs b/crates/ephyra-cli/src/index.rs
+--- a/crates/ephyra-cli/src/index.rs
++++ b/crates/ephyra-cli/src/index.rs
+@@ -262,7 +262,7 @@
+                 },
+                 // `extern crate a as b;` names the crate `b` in this module and,
+                 // at the crate root, everywhere.
+-                Item::ExternCrate(declaration) if declaration.ident != "self" => {
++                Item::ExternCrate(declaration) if false && declaration.ident != "self" => {
+                     let name = declaration.ident.to_string();
+                     let alias =
+                         declaration.rename.as_ref().map_or(name.clone(), |(_, a)| a.to_string());

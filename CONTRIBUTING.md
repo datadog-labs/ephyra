@@ -61,7 +61,10 @@ A bug fix comes with two tests and a record:
    irreproducible mutation check and a mean outside its range); and
    [`crates/ephyra/tests/coverage.rs`](crates/ephyra/tests/coverage.rs), "what coverage
    says is true", catches two coverage bugs (counters misread on Windows, and functions
-   nothing calls missing from the report). Extend an existing
+   nothing calls missing from the report); and
+   [`crates/ephyra-cli/src/index.rs`](crates/ephyra-cli/src/index.rs), "check finds every
+   spelling of the attributes", catches four (#125, and `extern crate`, relative paths and
+   globs it missed). Extend an existing
    property when the bug is in its class, rather than adding a new one.
 2. **A narrow regression test** for the reported case, next to the code. It is fast and
    pins the exact input.

@@ -1,0 +1,27 @@
+{
+ "id": "expansion-test-attribute-captured",
+ "title": "Under `use ephyra::*` or `use ephyra::test`, properties do not compile",
+ "class": "macro-hygiene",
+ "symptom": "false-failure",
+ "issue": null,
+ "cause": "The macros emitted a bare `#[test]`, which resolves at the call site: where the caller imports ephyra's `test` under that name, the emitted test went back through `ephyra::test`, which rejects it (no parameters).",
+ "reported_by": "found by compiling the drawn crates of check_finds_every_spelling_of_the_attributes (review of #155)",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "package": "ephyra-macros",
+   "target": "lib",
+   "name": "tests::expansions_name_the_test_attribute_by_its_full_path"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:imported_attributes",
+   "name": "glob::under_a_glob"
+  },
+  {
+   "target": "test:imported_attributes",
+   "name": "named::under_its_own_name"
+  }
+ ]
+}
