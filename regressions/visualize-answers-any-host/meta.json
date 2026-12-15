@@ -1,0 +1,24 @@
+{
+ "id": "visualize-answers-any-host",
+ "title": "`ephyra visualize` answers requests for any host name, so a DNS-rebinding page can read reports and source",
+ "class": "visualize-origin",
+ "symptom": "security",
+ "issue": null,
+ "cause": "The server never looked at `Host`. A page on a name that resolves to 127.0.0.1 (DNS rebinding) is same-origin with itself, so it could read the reports, run logs and the source in coverage pages, and start runs.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_this_server_is_answered"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_requests_for_its_own_address_are_answered"
+  }
+ ]
+}

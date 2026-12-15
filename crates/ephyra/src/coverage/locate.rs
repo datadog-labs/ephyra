@@ -455,13 +455,12 @@ pub(crate) fn lines_hit(delta: &Delta, selected: &[usize]) -> Option<BTreeMap<St
     )
 }
 
-/// Shorten a file name for display: relative to the current directory when
-/// it lies inside it.
+/// Show files inside the current directory as relative paths.
 pub(crate) fn display_path(file: &str) -> String {
     if let Ok(cwd) = std::env::current_dir()
-        && let Some(rest) = file.strip_prefix(&*cwd.to_string_lossy())
+        && let Ok(rest) = std::path::Path::new(file).strip_prefix(cwd)
     {
-        return rest.trim_start_matches(['/', '\\']).to_string();
+        return rest.to_string_lossy().into_owned();
     }
     file.to_string()
 }

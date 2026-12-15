@@ -185,14 +185,14 @@ where
             return None;
         }
         let property_type = std::any::type_name::<P>();
-        let filter = if settings.filter.is_empty() {
+        let filter = if settings.filter.trim().is_empty() {
             crate_of(property_type).to_string()
         } else {
             settings.filter.clone()
         };
-        let own_crate =
-            crate::coverage::tracker::normalize_filter(&filter) == crate_of(property_type);
-        let targets = self.resolve_targets();
+        let normalized = crate::coverage::tracker::normalize_filter(&filter);
+        let own_crate = normalized == crate_of(property_type);
+        let targets = self.resolve_targets(&normalized);
         let mut extra = targets.as_ref().map(|t| t.functions()).unwrap_or_default();
         // The property's own function is tracked whichever crate it lives
         // in, so the grid can point at it; it stays out of fault
@@ -205,7 +205,8 @@ where
             .map(|(i, _)| i)
             .collect();
         extra.extend(property_fns.iter().copied());
-        match crate::coverage::tracker::Tracker::new(&filter, &extra) {
+        let absent = targets.as_ref().map(|t| t.absent()).unwrap_or_default();
+        match crate::coverage::tracker::Tracker::new(&filter, &extra, absent) {
             Some(tracker) => {
                 if let Some(warning) = crate::coverage::tracker::filter_warning(
                     tracker.filter(),
@@ -257,9 +258,8 @@ where
                 Some(guard)
             },
             None => {
-                let filter = crate::coverage::tracker::normalize_filter(&filter);
                 if let Some(warning) =
-                    crate::coverage::tracker::filter_warning(&filter, 0, own_crate)
+                    crate::coverage::tracker::filter_warning(&normalized, 0, own_crate)
                 {
                     self.report.warn("coverage_filter", warning);
                 }
@@ -270,7 +270,10 @@ where
 
     /// The configured coverage targets (inline and from the file), resolved.
     #[cfg(feature = "coverage")]
-    pub(super) fn resolve_targets(&mut self) -> Option<crate::coverage::targets::Targets> {
+    pub(super) fn resolve_targets(
+        &mut self,
+        filter: &str,
+    ) -> Option<crate::coverage::targets::Targets> {
         let mut targets = self.config.coverage.targets.clone();
         if let Some(path) = self.config.coverage.targets_file.clone() {
             match crate::config::load_targets(&path) {
@@ -284,13 +287,14 @@ where
         if targets.is_empty() {
             return None;
         }
-        match crate::coverage::targets::Targets::resolve(targets) {
+        match crate::coverage::targets::Targets::resolve(targets, filter) {
             Some(resolved) => {
                 for target in resolved.unresolved() {
                     self.report.warn(
                         "coverage_target",
                         format!(
-                            "target {target} matches no instrumented code; check the path and lines"
+                            "target {target} matches no instrumented code. Check the path, lines \
+                             and coverage filter. The binary may lack this function's coverage mapping."
                         ),
                     );
                 }
@@ -413,6 +417,7 @@ where
                     .collect();
                 let html = grid.render(
                     tracker.selected(),
+                    tracker.absent(),
                     &crate::coverage::grid::Facts {
                         property: &self.report.name,
                         seed: self.report.seed,

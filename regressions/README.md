@@ -36,6 +36,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`dependent-shrink-ignores-discard`](dependent-shrink-ignores-discard) | #44 | shrink-support | Doğaç Eldenk | |
 | [`f32-bits-infinity-shrinks-to-itself`](f32-bits-infinity-shrinks-to-itself) | #47 | shrink-progress | Doğaç Eldenk | |
 | [`any-float-shrink-cycle`](any-float-shrink-cycle) | | shrink-termination | ephyra-agent | ephyra-agent |
+| [`vec-len-accepts-empty-range`](vec-len-accepts-empty-range) | #94 | generator-domain | David R. MacIver | Daniele |
 | [`names-sharing-a-file-replay-each-other`](names-sharing-a-file-replay-each-other) | #48 | replay-isolation | Doğaç Eldenk | Yusuf Eren Bozkurt (#136) |
 | [`hash-collection-replays-stale`](hash-collection-replays-stale) | #46 | replay-fidelity | Doğaç Eldenk | Bruno Volpato (#73) |
 | [`replay-mixes-map-entries`](replay-mixes-map-entries) | | replay-fidelity | Bruno Volpato | Bruno Volpato (#73) |
@@ -71,11 +72,28 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`config-file-resets-omitted-fields`](config-file-resets-omitted-fields) | #45 | config-precedence | Doğaç Eldenk | Bruno Volpato (#77) |
 | [`settings-before-config-ignored`](settings-before-config-ignored) | #55 | config-precedence | Doğaç Eldenk | Bruno Volpato (#81) |
 | [`silent-passing-report`](silent-passing-report) | | report-visibility | Bruno Volpato | Bruno Volpato (#82) |
+| [`uncalled-functions-not-reported`](uncalled-functions-not-reported) | | coverage-reach | Bruno Volpato | Bruno Volpato (#80) |
+| [`windows-counters-misaligned`](windows-counters-misaligned) | | coverage-counts | Bruno Volpato | Bruno Volpato (#79) |
+| [`check-ignores-imported-attributes`](check-ignores-imported-attributes) | #125 | cli-index | David R. MacIver | lupodevelop (#155) |
+| [`check-misses-extern-crate-aliases`](check-misses-extern-crate-aliases) | | cli-index | (review of #155) | |
+| [`check-misses-relative-paths`](check-misses-relative-paths) | | cli-index | (review of #155) | |
+| [`check-ignores-glob-imports`](check-ignores-glob-imports) | | cli-index | (review of #155) | |
+| [`expansion-test-attribute-captured`](expansion-test-attribute-captured) | | macro-hygiene | (review of #155) | |
+| [`visualize-request-values-become-flags`](visualize-request-values-become-flags) | | visualize-run | Bruno Volpato | Bruno Volpato (#84) |
+| [`visualize-harness-options-widen-the-filter`](visualize-harness-options-widen-the-filter) | | visualize-run | Bruno Volpato | Bruno Volpato (#84) |
+| [`visualize-runs-packages-outside-the-workspace`](visualize-runs-packages-outside-the-workspace) | | visualize-run | Bruno Volpato | Bruno Volpato (#84) |
+| [`visualize-answers-any-host`](visualize-answers-any-host) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
+| [`visualize-trusts-other-local-ports`](visualize-trusts-other-local-ports) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
+| [`visualize-repeated-headers-last-wins`](visualize-repeated-headers-last-wins) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
+| [`visualize-pages-can-be-framed`](visualize-pages-can-be-framed) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
 
 These properties catch the injected bugs.
 
 - [`every_builtin_generator_keeps_its_contract`](../crates/ephyra/tests/gen_contract.rs) catches
   the generator bugs (the first five rows, and `a-choice-runs-other-alternatives-hooks`).
+- [`every_builtin_generator_rejects_an_empty_range`](../crates/ephyra/tests/gen_contract.rs)
+  catches `vec-len-accepts-empty-range`: every built-in generator that takes a range panics
+  on a range with no values.
 - [`a_saved_failure_is_replayed_for_its_own_property_only`](../crates/ephyra/tests/replay_contract.rs)
   catches the replay bugs (the next eight), whatever drives the run that replays.
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
@@ -88,6 +106,29 @@ These properties catch the injected bugs.
 - [`every_derived_recursive_type_keeps_its_contract`](../crates/ephyra/tests/gen_contract_derived.rs) catches the `max_depth` bugs. These bugs were introduced only to test the property and never shipped.
 - [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches `config-file-resets-omitted-fields`: every setting takes the value of the last layer (code, `EPHYRA_CONFIG`, `EPHYRA_*`) that names it.
 - [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) catches `settings-before-config-ignored`, the same contract for the macro's layer: over every order of the arguments, `#[ephyra::test]` applies its settings over `config` in the order written.
+- [`what_coverage_says_is_true`](../crates/ephyra/tests/coverage.rs) catches the `coverage-*`
+  rows: each function's counter reads the number of times it ran, and a
+  run reports exactly the functions its inputs did not call as never reached, including
+  ones without counters. `windows-counters-misaligned` shows only on Windows (`"os":
+  "windows"`); the Windows leg of the regressions workflow runs it.
+- [`check_finds_every_spelling_of_the_attributes`](../crates/ephyra-cli/src/index.rs) catches
+  the `cli-index` rows: over drawn crates whose functions spell the attributes every way Rust
+  allows (and decoys that are another crate's), `ephyra check` indexes exactly ephyra's, and
+  warns where a glob of another crate leaves it undecided. The expected answers are built
+  with the source; rustc's own expansion of 100 drawn crates agreed on all 749 functions.
+- [`expansions_name_the_test_attribute_by_its_full_path`](../crates/ephyra-macros/src/lib.rs)
+  catches `expansion-test-attribute-captured`: whatever the caller imports, the tests the
+  macros emit are the standard library's.
+- [`a_run_runs_only_what_it_names`](../crates/ephyra-cli/src/serve.rs) catches the
+  `visualize-run` rows: over drawn run requests (names like flags, globs, versions, partial
+  test names), `--cargo-args` and workspaces, `ephyra visualize` refuses a name it cannot pass
+  as a name, or runs a command that, read as cargo and the test harness read their command
+  lines, selects the named package and example or test and has only the user's and the
+  server's own options; the test binary's own `--list` then selects exactly the named test.
+- [`only_this_server_is_answered`](../crates/ephyra-cli/src/serve.rs) catches the
+  `visualize-origin` rows: over drawn `Host` and `Origin` headers (other names, ports and
+  schemes, repeated, in any case and order), the server answers exactly the requests for
+  itself, refuses the rest with 403 before acting on them, and no answer can be framed.
 - [`passing_output_follows_harness_flags`](../crates/ephyra/tests/passing_report.rs) catches `silent-passing-report`: in every capture mode of the Rust test harness, a passing test shows its report on request and its warnings always.
 
 ## An entry
@@ -102,13 +143,18 @@ These properties catch the injected bugs.
 |---|---|
 | `id` | the directory's name: what went wrong, in a few words |
 | `title` | one line, as an issue title |
-| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, ... |
-| `symptom` | `wrong-result`, `soundness-false-pass`, `false-failure`, `crash`, `non-termination`, `data-loss`, ... |
+| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, `report-histogram`, `report-visibility`, `coverage-counts`, `coverage-reach`, `cli-index`, `macro-hygiene`, `visualize-run`, `visualize-origin`, ... |
+| `symptom` | `wrong-result`, `soundness-false-pass`, `false-failure`, `crash`, `non-termination`, `data-loss`, `security`, ... |
 | `issue` | the GitHub issue, if there is one |
 | `cause` | the root cause, in a sentence |
 | `reported_by`, `fixed_by` | credit |
 | `oracles` | the class properties that must fail with the injection: `{"target": "test:gen_contract", "name": "..."}` (`target` is `lib` or `test:<integration test>`; `package` defaults to `ephyra`; `features` is optional) |
 | `regression` | the narrow test pinning the reported case; it must pass on the clean tree |
+| `os` | optional: `linux`, `macos` or `windows`, for a bug that shows only there. Elsewhere the injection must still apply, but its tests are not run; `run.py --platform-only` runs just these entries |
+
+A test counts as catching the injection when it fails, or when its binary dies while it runs
+(`crashed`: an abort with the injection is not a pass). After a crash, `run.py` runs the
+tests the crash cut short one at a time.
 
 For a test that reads LLVM coverage counters, set `"features": "coverage"` and `"instrumented": true` in its `oracles` or `regression` entry. The runner builds that test binary with `-C instrument-coverage` and uses one test thread.
 

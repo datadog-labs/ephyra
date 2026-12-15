@@ -1,0 +1,22 @@
+{
+ "id": "vec-len-accepts-empty-range",
+ "title": "gens::vec(..).len(3..3) is accepted and generates vecs of length 3",
+ "class": "generator-domain",
+ "symptom": "wrong-result",
+ "issue": 94,
+ "cause": "len computed its bounds by hand and never checked that the range had a value, so an empty range collapsed to its start",
+ "reported_by": "David R. MacIver (@DRMacIver), found by an LLM writing tests",
+ "fixed_by": "Daniele (@lupodevelop)",
+ "oracles": [
+  {
+   "target": "test:gen_contract",
+   "name": "every_builtin_generator_rejects_an_empty_range"
+  }
+ ],
+ "regression": [
+  {
+   "target": "lib",
+   "name": "gens::primitives::tests::vec_len_rejects_an_empty_range"
+  }
+ ]
+}

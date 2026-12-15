@@ -448,17 +448,15 @@ pub struct VecGen<G> {
 impl<G> VecGen<G> {
     /// Restrict the length to `range`. An unbounded upper end means
     /// `max(min, size)`.
+    ///
+    /// # Panics
+    /// If `range` is empty, as [`int`] does.
     pub fn len(mut self, range: impl RangeBounds<usize>) -> Self {
-        use std::ops::Bound;
-        self.min = match range.start_bound() {
-            Bound::Included(&n) => n,
-            Bound::Excluded(&n) => n + 1,
-            Bound::Unbounded => 0,
-        };
+        let (lo, hi) = resolve_range::<usize>(&range);
+        self.min = usize::from_i128(lo);
         self.max = match range.end_bound() {
-            Bound::Included(&n) => Some(n),
-            Bound::Excluded(&n) => Some(n.saturating_sub(1)),
-            Bound::Unbounded => None,
+            std::ops::Bound::Unbounded => None,
+            _ => Some(usize::from_i128(hi)),
         };
         self
     }
@@ -796,6 +794,16 @@ mod tests {
             let v = vec(int(0..=9)).len(5..).generate(&mut g);
             assert_eq!(v.len(), 5, "unbounded max with size < min collapses to min");
         }
+    }
+
+    #[test]
+    #[allow(clippy::reversed_empty_ranges)]
+    fn vec_len_rejects_an_empty_range() {
+        let rejected = |build: fn() -> VecGen<IntGen<u8>>| std::panic::catch_unwind(build).is_err();
+        assert!(rejected(|| vec(int(0..=9)).len(3..3)), "3..3");
+        assert!(rejected(|| vec(int(0..=9)).len(4..=3)), "4..=3");
+        assert!(rejected(|| vec(int(0..=9)).len(..0)), "..0");
+        assert!(!rejected(|| vec(int(0..=9)).len(3..4)), "3..4");
     }
 
     #[test]

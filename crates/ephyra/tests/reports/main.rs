@@ -73,10 +73,11 @@ fn settings(paths: &[&Path]) -> insta::Settings {
     }
     settings.add_filter(r"\[dir\]\\\\", "[dir]/");
     settings.add_filter(r"\[dir\]\\", "[dir]/");
-    // Suspects carry absolute paths; the workspace root is this machine's.
+    // Suspects in JSON use forward slashes for separators and escape
+    // literal backslashes in Unix file names.
     if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2) {
-        settings
-            .add_filter(&format!("{}/", regex_escape(&root.display().to_string())), "[workspace]/");
+        let root = root.to_string_lossy().replace('\\', if cfg!(windows) { "/" } else { "\\\\" });
+        settings.add_filter(&format!("{}/", regex_escape(&root)), "[workspace]/");
     }
     settings
 }
@@ -353,6 +354,7 @@ mod instrumented {
         config.coverage.targets = vec![
             ephyra::config::CoverageTarget::new("tests/reports/planted.rs", 14..=14),
             ephyra::config::CoverageTarget::new("tests/reports/planted.rs", 9..=10),
+            ephyra::config::CoverageTarget::new("tests/reports/planted.rs", 24..=24),
         ];
         config.coverage.targets_file = None;
         let report = check(&config, gens::int(-100i32..=100), |x| !planted::classify(x).is_empty());

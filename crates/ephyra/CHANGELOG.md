@@ -40,6 +40,31 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Fixed
 
+- `gens::vec(..).len(range)` and `gens::string_len` panic on an empty range,
+  as `gens::int` does. `len(3..3)`, `len(4..=3)` and `len(..0)` used to be
+  accepted and generate lengths outside the range (#94). By Daniele.
+- `ephyra check` finds the attributes however they are imported (#125):
+  `use ephyra::generator;` with `#[generator]`, renames, `extern crate ephyra
+  as e;`, paths through `crate`, `self` and `super`, re-exports, and `use
+  ephyra::*;` or `use super::*;`. It used to know only the full path, so a
+  package that imported them was checked for nothing and passed. Where a glob
+  of another crate may supply a bare `#[generator]`, it warns. By lupodevelop
+  (#155), extended here.
+- `ephyra visualize` passes the names a request or a report gives only as
+  names: a package, example or test name that is empty or starts with `-` is
+  refused with 400, as is a package the workspace does not have (globs and
+  versions too); and a test runs alone, even with `--cargo-args "--
+  --nocapture"`, which used to run every test whose name contained it. By
+  Bruno Volpato (#84).
+- `ephyra visualize` answers only requests for itself: one `Host`,
+  `127.0.0.1` or `localhost` with its port, and on a POST no `Origin` or one
+  of the same. It used to answer any host name, so a DNS-rebinding page could
+  read reports, run logs and source, and it took POSTs from any local port.
+  Its pages cannot be framed. By Bruno Volpato (#85).
+- `#[ephyra::test]` and `#[ephyra::generator]` emit `#[::core::prelude::v1::test]`
+  rather than `#[test]`, which resolved through the caller's imports: under
+  `use ephyra::*;` or `use ephyra::test;`, every property failed to compile
+  ("needs at least one parameter").
 - A partial `EPHYRA_CONFIG` file overrides only the settings it names, at any
   depth (`{"shrink": {"max_steps": 5}}` keeps `no_shrink()`); `null` clears an
   optional setting. A file with only `{"max_size": 5}` used to reset the tests,
@@ -135,6 +160,16 @@ All notable changes to `ephyra` are documented here. The format follows
   no longer hang on a value near `2^53`, where adding one does not move a
   float, nor drop, double-count or overrun values when the span overflows or
   bucket edges round (#56). By Bruno Volpato (#78).
+- On Windows MSVC, the coverage counters are read from their 8-byte-aligned
+  start. Reading from the address the profile runtime reports, one byte past a
+  marker, aborted an instrumented debug build at the first snapshot, and in a
+  release build read 5 calls as `5 << 56`. Windows coverage paths use forward
+  slashes. By Bruno Volpato (#79).
+- A function nothing calls, which the compiler leaves without counters, is
+  reported as never reached (it was left out, so a report could show every
+  function reached) and counts in `functions_total`; a coverage target inside
+  it now matches it. The JSON report lists every unreached function and the
+  text report up to five. By Bruno Volpato (#80).
 - A feature's mean lies between its minimum and maximum: rounding could put
   the mean of 31 equal values above them.
 - A passing `#[ephyra::test]` prints its report to standard output (shown with
@@ -189,6 +224,16 @@ All notable changes to `ephyra` are documented here. The format follows
   gives up), must end, fail if and only if an input failed, pass only on
   evidence, and never abort on a discard. It catches each of the runner bugs
   above.
+- `ephyra-cli`, `check_finds_every_spelling_of_the_attributes`: over drawn
+  crates whose functions spell the attributes every way Rust allows, and
+  decoys that are another crate's, the index holds exactly ephyra's. Its
+  expected answers agree with rustc's expansion of 100 drawn crates.
+- `ephyra-cli`, `a_run_runs_only_what_it_names` and
+  `only_this_server_is_answered`: whatever a run request names, `ephyra
+  visualize` refuses it or runs a command that cargo and the test harness
+  read as that package and example or exactly that test, with no option the
+  user did not give; and whatever its `Host` and `Origin` headers, a request
+  is answered exactly when it is for this server.
 - `tests/report_contract.rs`: one property, what a report says is true: a
   failing report's message is what the property does on the counterexample,
   which fails the way the found input did; its replay point and seed reproduce
@@ -197,6 +242,12 @@ All notable changes to `ephyra` are documented here. The format follows
   verdict, counts and seed, and each feature summary counts every value the
   passing tests recorded once, with its mean and quantiles among them. It
   catches each of the report bugs above.
+- `tests/coverage.rs`: one property, what coverage says is true: each
+  function's counter reads the number of times it ran, across 256, and a run
+  reports exactly the functions its inputs did not call as never reached,
+  including functions without counters. CI runs the instrumented coverage
+  suite on Windows too, and the regressions workflow has a Windows leg for
+  bugs that show only there (`"os"` in an entry's `meta.json`).
 - `tests/gen_contract.rs` covers `one_of` over structured alternatives.
 - `regressions/`: every fixed bug as a reversed patch, with the properties
   that must catch it; CI checks fix and bug soundness on every pull request.
