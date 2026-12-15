@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra/src/runner/remember.rs b/crates/ephyra/src/runner/remember.rs
+--- a/crates/ephyra/src/runner/remember.rs
++++ b/crates/ephyra/src/runner/remember.rs
+@@ -31,7 +31,7 @@
+ /// How often an input that does not render as stored is regenerated. A hash
+ /// collection may never reproduce the saved order within this limit.
+ #[cfg(feature = "json")]
+-const REGENERATIONS: usize = 16;
++const REGENERATIONS: usize = 0;
+
+ #[cfg(feature = "json")]
+ mod order;

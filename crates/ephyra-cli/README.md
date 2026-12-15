@@ -60,9 +60,9 @@ fn midpoints_lie_between(lo: u8, hi: u8) -> TestResult {
 
 The macros add an ignored `__ephyra_check_<name>` test for every generator,
 and for every strategy of a property that can discard (it returns
-`TestResult`); a property returning `()`, `bool` or `Result` never discards,
-so its generators' own checks cover its strategy. Plain `cargo test` never
-runs these tests.
+`TestResult` or a `Result` of one); a property returning `()`, `bool` or a
+`Result` of these never discards, so its generators' own checks cover its
+strategy. Plain `cargo test` never runs these tests.
 
 ## `ephyra check`
 
@@ -91,7 +91,12 @@ Arguments after `--` go to cargo, e.g. `-- --features coverage`.
 
 The index is syntactic: a generator's predicate is resolved by the last
 segment of its path within the package, and an ambiguous or unknown name is
-reported, not guessed. `cfg` is not evaluated, and functions a macro
+reported, not guessed. An attribute path is resolved as Rust resolves it:
+`use ephyra::generator;` and `#[generator]`, renames, `extern crate ephyra as
+e;`, paths through `crate`, `self` and `super`, re-exports, and `use
+ephyra::*;` or `use super::*;` are all found. A bare `#[generator]` that a
+glob of another crate (`use other::*;`) might supply gets a warning: write
+`#[ephyra::generator]` there. `cfg` is not evaluated, and functions a macro
 generates are not seen. `--list` warns about predicates that just return
 `true`.
 

@@ -1,0 +1,24 @@
+{
+ "id": "check-ignores-glob-imports",
+ "title": "`ephyra check` ignores glob imports",
+ "class": "cli-index",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "Globs were not followed, so `use ephyra::*;` or `use super::*;` with a bare `#[generator]` was skipped without a word; a glob of another crate, which may or may not supply the name, was not reported either.",
+ "reported_by": "code review of #155",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::check_finds_every_spelling_of_the_attributes"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::globs_bring_in_the_attributes_or_a_warning"
+  }
+ ]
+}

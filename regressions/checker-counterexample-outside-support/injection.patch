@@ -1,0 +1,27 @@
+diff --git a/crates/ephyra/src/verify/mod.rs b/crates/ephyra/src/verify/mod.rs
+--- a/crates/ephyra/src/verify/mod.rs
++++ b/crates/ephyra/src/verify/mod.rs
+@@ -119,12 +119,6 @@
+     // would otherwise take the counterexample along.
+     let smallest = Cell::new(u64::MAX);
+     check(&config, shared, move |value| {
+-        // Not a test of the shrinker, and so never the counterexample: a value outside
+-        // the support. Shrinking the failure with the shrinker under test would otherwise
+-        // report one (#113).
+-        if !support(&value) {
+-            return TestResult::discard("outside the support");
+-        }
+         if size(&value) > smallest.get() {
+             return TestResult::discard("larger than a failure already found");
+         }
+@@ -162,10 +156,6 @@
+         let max_size = config.max_size;
+         let attempts = config.filter_max_attempts;
+         move |case: Case<G::Value>| {
+-            // A shrink candidate outside the support cannot be a counterexample (#113).
+-            if !support(&case.value) {
+-                return TestResult::discard("outside the support");
+-            }
+             let source = case.source(0, max_size, attempts);
+             let mutant = match mutant(&case.value, &hooks, &mut |v| outside(&support, v), source) {
+                 Ok(mutant) => mutant,

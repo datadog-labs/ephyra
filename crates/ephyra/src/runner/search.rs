@@ -31,43 +31,65 @@ where
     R: Testable,
     P: FnMut(G::Value) -> R,
 {
-    /// Whether the run still wants inputs: none of the stopping rules has
-    /// fired. The rules, in order: the number of tests reached
-    /// [`Config::tests`](crate::Config::tests); the time budget
-    /// ([`Config::budget_ms`](crate::Config::budget_ms)) ran out; the timeout
-    /// ([`Config::timeout_ms`](crate::Config::timeout_ms)) elapsed; more
-    /// inputs were discarded than
-    /// [`Config::max_discard_ratio`](crate::Config::max_discard_ratio)
-    /// allows; the property failed, or the generator panicked. A rule that
-    /// fired is reflected in the report.
+    /// Whether the search should continue. Unless a failure or generator
+    /// panic has already stopped the run, the first call tests the
+    /// [remembered inputs](Self::remembered), even if
+    /// [`Config::tests`](crate::Config::tests) is zero.
     ///
-    /// With [`Config::failures`](crate::Config::failures) above 1, a
-    /// failure kept by [`test`](Self::test) is first shrunk, remembered and
-    /// recorded, and the run stops only once that many distinct failures
-    /// are found.
+    /// After replay, the run checks the test limit, the
+    /// [time budget](crate::Config::budget_ms), the
+    /// [timeout](crate::Config::timeout_ms) and the
+    /// [discard limit](crate::Config::max_discard_ratio), in that order.
+    /// The time budget allows at least one search iteration.
+    ///
+    /// With [`Config::failures`](crate::Config::failures) above 1, this
+    /// method first shrinks, saves and records any new failure from
+    /// [`test`](Self::test). These failures count toward the test limit.
+    /// The run stops once it has found the requested number of distinct failures.
     pub fn wants_more(&mut self) -> bool {
-        if !self.carry_on() || self.report.status != Status::Passed {
+        if !self.searching() || self.report.tests + self.failed >= self.config.tests {
             return false;
         }
-        if self.report.tests >= self.config.tests {
-            return false;
-        }
-        if let Some(budget) = self.config.budget_ms.map(std::time::Duration::from_millis)
-            && self.started.elapsed() > budget
-        {
-            self.report.stopped_by_budget = true;
-            return false;
-        }
-        !self.timed_out_or_gave_up(self.report.discarded, self.config.tests)
+        !self.over_budget() && !self.timed_out_or_gave_up(self.report.discarded, self.config.tests)
     }
 
-    /// The timeout and discard-limit stopping rules, shared by the random and
-    /// targeted phases: whether to stop, with the reason set as the status.
-    pub(super) fn timed_out_or_gave_up(&mut self, discarded: u64, tests: u64) -> bool {
+    /// Settle pending failures before replay so an earlier failure or abort
+    /// can stop the search without running the property again.
+    pub(crate) fn searching(&mut self) -> bool {
+        self.carry_on() && self.report.status == Status::Passed && !self.remembered()
+    }
+
+    /// The time budget and the timeout, shared by the random phase and the
+    /// shipped loops. In a shipped loop an expired timeout takes priority.
+    pub(crate) fn out_of_time(&mut self) -> bool {
+        self.timed_out() || self.over_budget()
+    }
+
+    fn over_budget(&mut self) -> bool {
+        // Even the shortest budget lets the loop try one input.
+        if let Some(budget) = self.config.budget_ms.map(std::time::Duration::from_millis)
+            && self.started.elapsed() > budget
+            && (self.report.iterations > 0 || std::mem::replace(&mut self.overtime, true))
+        {
+            self.report.stopped_by_budget = true;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn timed_out(&mut self) -> bool {
         if let Some(timeout) = self.config.timeout_duration()
             && self.started.elapsed() > timeout
         {
             self.report.status = Status::TimedOut;
+            return true;
+        }
+        false
+    }
+
+    /// The random and targeted phases share the timeout and discard rules.
+    fn timed_out_or_gave_up(&mut self, discarded: u64, tests: u64) -> bool {
+        if self.timed_out() {
             return true;
         }
         let max_discards = (self.config.max_discard_ratio * tests as f64).max(0.0) as u64;
@@ -115,9 +137,11 @@ where
         let guided = self.guided();
         let by_score = tested.score.is_some_and(|s| self.pool.improves(s));
         if by_score {
+            self.note_seed(&value);
             self.pool.add(value, tested.score.unwrap_or(0.0));
             true
         } else if tested.novel() && guided {
+            self.note_seed(&value);
             self.pool.add_forced(value, tested.score.unwrap_or(0.0));
             true
         } else {
@@ -127,6 +151,7 @@ where
 
     /// Keep an input as a seed with `score`, whatever the pool's threshold.
     pub fn keep_always(&mut self, value: G::Value, score: f64) {
+        self.note_seed(&value);
         self.pool.add_forced(value, score);
     }
 
@@ -145,10 +170,12 @@ where
         let target_tests = self.config.target.tests;
         let explore = self.config.target.explore;
         let mut iterations = 0u64;
-        let mut discarded = 0u64;
 
         while iterations < target_tests {
-            if self.timed_out_or_gave_up(discarded, target_tests) {
+            // The run's discard limit, `max_discard_ratio * tests`, on the run's discards:
+            // the phase used to count its own against its own budget, so a run could pass
+            // with many times the documented number of discards (#102).
+            if self.timed_out_or_gave_up(self.report.discarded, self.config.tests) {
                 break;
             }
             iterations += 1;
@@ -158,10 +185,7 @@ where
                 match self.draw_at(point, crate::report::Origin::Explore) {
                     Some(input) => input,
                     None if self.report.status != Status::Passed => break,
-                    None => {
-                        discarded += 1;
-                        continue;
-                    },
+                    None => continue,
                 }
             } else {
                 let Some(seed) = self.pool.pick(&mut self.rng) else { break };
@@ -179,7 +203,6 @@ where
                 break;
             }
             if tested.discarded() {
-                discarded += 1;
                 continue;
             }
             self.keep(input.value, &tested);

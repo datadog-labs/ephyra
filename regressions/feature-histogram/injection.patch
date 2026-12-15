@@ -1,0 +1,56 @@
+diff --git a/crates/ephyra/src/report/mod.rs b/crates/ephyra/src/report/mod.rs
+--- a/crates/ephyra/src/report/mod.rs
++++ b/crates/ephyra/src/report/mod.rs
+@@ -611,30 +611,28 @@
+         let median = values[values.len() / 2];
+         let p90 = values[(values.len() * 9 / 10).min(values.len() - 1)];
+         let integral = values.iter().all(|v| v.fract() == 0.0);
+-        // If the span overflows, compute the bucket starts at half scale.
+-        let scale = if (max - min).is_finite() { 1.0 } else { 0.5 };
+-        let span = max * scale - min * scale;
+-        let width = if integral { ((span + 1.0) / 8.0).ceil() } else { span / 8.0 };
+-        // Fewer than eight when whole buckets reach `max` earlier, or when
+-        // rounding puts several starts on the same number.
+-        let mut starts: Vec<f64> = (0..8)
+-            .map(|i| (min * scale + width * i as f64) / scale)
+-            .filter(|&start| start <= max)
+-            .collect();
+-        starts.dedup();
+-        let mut rest = &values[..];
+-        let mut histogram = Vec::with_capacity(starts.len());
+-        for (i, &from) in starts.iter().enumerate() {
+-            let (to, n) = match starts.get(i + 1) {
+-                Some(&next) => {
+-                    // At large magnitudes, `next - 1.0` can round back to `next`.
+-                    let to = if integral { (next - 1.0).min(next.next_down()) } else { next };
+-                    (to, rest.partition_point(|&v| v < next))
+-                },
+-                None => (max, rest.len()),
+-            };
+-            histogram.push(Bucket { from, to, count: n as u64 });
+-            rest = &rest[n..];
++        let mut histogram = Vec::new();
++        if integral && max - min < 8.0 {
++            let mut at = min;
++            while at <= max && histogram.len() < 8 {
++                let n = values.iter().filter(|&&v| v == at).count() as u64;
++                histogram.push(Bucket { from: at, to: at, count: n });
++                at += 1.0;
++            }
++        } else if max > min {
++            let width = if integral { ((max - min + 1.0) / 8.0).ceil() } else { (max - min) / 8.0 };
++            for i in 0..8 {
++                let from = min + width * i as f64;
++                let to = if integral { from + width - 1.0 } else { from + width };
++                let last = i == 7;
++                let n = values
++                    .iter()
++                    .filter(|&&v| v >= from && (v < from + width || (last && v <= max)))
++                    .count() as u64;
++                histogram.push(Bucket { from, to: to.min(max), count: n });
++            }
++        } else {
++            histogram.push(Bucket { from: min, to: max, count });
+         }
+         FeatureSummary { count, min, max, mean, median, p90, histogram }
+     }

@@ -1,0 +1,18 @@
+diff --git a/crates/ephyra/src/runner/remember/order.rs b/crates/ephyra/src/runner/remember/order.rs
+--- a/crates/ephyra/src/runner/remember/order.rs
++++ b/crates/ephyra/src/runner/remember/order.rs
+@@ -125,5 +125,13 @@
+         return false;
+     }
+     let (Some(saved), Some(full)) = (parts(shown, cut), parts(debug, false)) else { return false };
+-    if cut { matches_prefix(&saved, &full) } else { saved == full }
++    if cut {
++        return matches_prefix(&saved, &full);
++    }
++    let mark = |c: char| !c.is_alphanumeric();
++    let words = |text| str::split(text, mark).chain(str::matches(text, mark)).collect::<Vec<_>>();
++    let (mut a, mut b) = (words(stored), words(debug));
++    a.sort_unstable();
++    b.sort_unstable();
++    a == b
+ }

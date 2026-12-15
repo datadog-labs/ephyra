@@ -106,6 +106,68 @@ fn replay_point_reproduces_without_random_search() {
     assert_eq!(fixed.tests, 64);
 }
 
+#[test]
+fn a_discarded_replay_does_not_report_a_pass() {
+    let point = crate::ReplayPoint { seed: 7, iteration: 0 };
+    let generator = gens::constant(1u8).filter("excluded", |_| false);
+    let report = check(&cfg().tests(0).replay(point), generator, |_| -> bool {
+        panic!("the generator discarded the input before the property")
+    });
+    let text = report.to_string();
+    assert_eq!(report.status, Status::GaveUp, "{text}");
+    assert!(report.replay.as_ref().unwrap().discarded, "{text}");
+    assert!(text.contains("replay point 7:0 was discarded"), "{text}");
+    assert!(report.health.iter().any(|w| w.kind == "replay_discarded"), "{text}");
+}
+
+#[test]
+fn a_replay_the_property_discards_does_not_report_a_pass() {
+    let point = crate::ReplayPoint { seed: 7, iteration: 0 };
+    let report = check(&cfg().tests(0).replay(point), gens::constant(1u8), |_| {
+        crate::TestResult::discard("precondition")
+    });
+    let text = report.to_string();
+    assert_eq!(report.status, Status::GaveUp, "{text}");
+    assert!(report.replay.as_ref().unwrap().discarded, "{text}");
+    let warning = report.health.iter().find(|w| w.kind == "replay_discarded");
+    assert!(warning.is_some_and(|w| w.message.contains("precondition")), "{text}");
+}
+
+#[test]
+fn a_replay_that_passes_says_so() {
+    let point = crate::ReplayPoint { seed: 7, iteration: 0 };
+    let report = check(&cfg().tests(0).replay(point), gens::constant(1u8), |_| true);
+    let text = report.to_string();
+    assert_eq!(report.status, Status::Passed, "{text}");
+    assert!(!report.replay.as_ref().unwrap().discarded, "{text}");
+    assert!(text.contains("replay point 7:0 passed"), "{text}");
+}
+
+#[test]
+fn replaying_where_the_generator_panicked_aborts() {
+    // #97: the point counted as a pass, and a run under another seed ended `ok`.
+    let generator =
+        || gens::int(0u32..=100).map(|x| if x > 40 { panic!("cannot make {x}") } else { x });
+    let first = check(&cfg(), generator(), |_| true);
+    assert_eq!(first.status, Status::Aborted);
+    let point =
+        crate::ReplayPoint { seed: first.seed, iteration: first.abort.as_ref().unwrap().iteration };
+    let replayed = check(&cfg().seed(first.seed ^ 1).replay(point), generator(), |_| true);
+    assert_eq!(replayed.status, Status::Aborted, "{replayed}");
+    assert_eq!(replayed.abort.as_ref().unwrap().message, first.abort.as_ref().unwrap().message);
+}
+
+#[test]
+fn a_replay_with_no_seed_reports_the_points_seed() {
+    // #98: the report named a fresh random seed, which reruns another search.
+    let first = check(&cfg(), gens::int(0u32..=10_000), |x| x < 1000);
+    let point = first.failure.as_ref().unwrap().replay.unwrap();
+    let mut config = cfg();
+    config.seed = None;
+    let replayed = check(&config.replay(point), gens::int(0u32..=10_000), |x| x < 1000);
+    assert_eq!(replayed.seed, point.seed);
+}
+
 #[cfg(feature = "json")]
 #[test]
 fn regressions_are_saved_and_replayed() {
@@ -332,7 +394,49 @@ fn time_budget_stops_the_random_phase() {
     assert_eq!(report.status, Status::Passed);
     assert!(report.stopped_by_budget);
     assert!(report.tests < 1_000_000);
-    assert!(report.to_string().contains("stopped by the time budget"));
+    assert!(report.to_string().contains("(time budget reached)"));
+}
+
+#[cfg(all(ephyra_instrumented, feature = "coverage"))]
+#[test]
+fn waiting_for_the_coverage_lock_does_not_use_up_the_time_limits() {
+    let limit = std::time::Duration::from_millis(500);
+    let other_run = crate::coverage::lock();
+    // An expired budget still allows the first input (size 0). The second fails.
+    let budget = std::thread::spawn(move || {
+        check(&cfg().budget(limit), |s: &mut Source| s.size(), |size| size == 0)
+    });
+    let timeout =
+        std::thread::spawn(move || check(&cfg().tests(8).timeout(limit), gens::bool(), |_| true));
+    std::thread::sleep(limit * 2);
+    drop(other_run);
+    let budget = budget.join().unwrap();
+    let timeout = timeout.join().unwrap();
+    assert_eq!(budget.status, Status::Failed, "{budget}");
+    assert_eq!(timeout.status, Status::Passed, "{timeout}");
+}
+
+#[cfg(all(ephyra_instrumented, feature = "coverage"))]
+#[test]
+fn coverage_runs_do_not_count_the_same_time_twice() {
+    let lease = crate::coverage::lock();
+    let runs = [0, 1, Source::new(1, 0).int(2..=8)].map(|tests| {
+        std::thread::spawn(move || check(&cfg().tests(tests), gens::bool(), |_| true))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let released = Instant::now();
+    drop(lease);
+
+    // The runs hold the lock in turn. Their combined time must fit after its release.
+    let mut total = std::time::Duration::ZERO;
+    for run in runs {
+        let report = run.join().unwrap();
+        assert!(report.coverage.is_some());
+        assert!(report.duration >= report.prop_time, "{report}");
+        total += report.duration;
+    }
+    let elapsed = released.elapsed();
+    assert!(total <= elapsed, "reported {total:?} in {elapsed:?} after releasing the lock");
 }
 
 #[test]
@@ -462,7 +566,7 @@ fn targeted_search_finds_what_random_search_misses() {
         .map(|x| x.parse().unwrap())
         .collect();
     assert_eq!(shrunk.iter().sum::<u32>(), 1900, "{shrunk:?}");
-    assert!(report.to_string().contains("found in the targeted phase"));
+    assert!(report.to_string().contains("found by mutation"));
 
     let again = check(&targeted, generator(), property);
     assert_eq!(again.failure.as_ref().unwrap().original, failure.original, "deterministic");
@@ -747,6 +851,14 @@ fn branchy(x: i32) -> i32 {
 }
 
 #[cfg(all(ephyra_instrumented, feature = "coverage"))]
+const UNCALLED_LINE: u32 = line!() + 3;
+#[cfg(all(ephyra_instrumented, feature = "coverage"))]
+#[allow(dead_code)]
+fn uncalled(x: i32) -> i32 {
+    x.wrapping_mul(3)
+}
+
+#[cfg(all(ephyra_instrumented, feature = "coverage"))]
 #[test]
 fn coverage_targets_are_resolved_tracked_and_reported() {
     use crate::config::CoverageTarget;
@@ -809,7 +921,8 @@ fn the_coverage_filter_is_normalized_and_warned_about() {
     assert!(warnings[0].contains("`ephyra_no_such_crate` matches no instrumented"), "{report}");
     assert!(warnings[0].contains("EPHYRA_COVERAGE_FILTER=<crate>"), "{report}");
     // The property's own crate, selecting plenty: no warning.
-    let (_, warnings) = filter_warnings("ephyra");
+    let (report, warnings) = filter_warnings("  ");
+    assert_eq!(report.coverage.unwrap().filter, "ephyra");
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -834,6 +947,29 @@ fn novelty_counts_what_an_input_reached_first() {
 
 #[cfg(all(ephyra_instrumented, feature = "coverage"))]
 #[test]
+fn a_panicking_mutator_stops_localizing_only() {
+    let mut config = cfg();
+    config.coverage.enabled = true;
+    config.locate.enabled = true;
+    let generator = gens::int(0i32..=4000).with_mutate(|_, _| panic!("no neighbour"));
+    let report = check(&config, generator, |x| branchy(x) == 2);
+    assert_eq!(report.counterexample().expect("fails").debug, "1001", "{report}");
+    assert!(report.locate.is_some(), "{report}");
+    let warnings: Vec<_> = report.health.iter().filter(|w| w.kind == "mutator_panicked").collect();
+    assert!(warnings.len() == 1 && warnings[0].message.contains("no neighbour"), "{report}");
+
+    // After a discard, the panic is part of it.
+    let generator = gens::int(0i32..=4000).with_mutate(|_, g| {
+        g.discard("no neighbour");
+        panic!("after the discard")
+    });
+    let report = check(&config, generator, |x| branchy(x) == 2);
+    assert!(report.locate.is_some(), "{report}");
+    assert!(!report.health.iter().any(|w| w.kind == "mutator_panicked"), "{report}");
+}
+
+#[cfg(all(ephyra_instrumented, feature = "coverage"))]
+#[test]
 fn the_coverage_grid_is_written() {
     use crate::config::CoverageTarget;
     let dir = std::env::temp_dir().join(format!("ephyra-grid-{}", std::process::id()));
@@ -841,8 +977,11 @@ fn the_coverage_grid_is_written() {
     let mut config = cfg().name("grid::branchy");
     config.tests = 50;
     config.coverage.html = Some(dir.clone());
-    config.coverage.targets =
-        vec![CoverageTarget::new(file!(), BRANCHY_LINE + 2..=BRANCHY_LINE + 2)];
+    config.coverage.filter = "ephyra::runner::tests::branchy".into();
+    config.coverage.targets = vec![
+        CoverageTarget::new(file!(), BRANCHY_LINE + 2..=BRANCHY_LINE + 2),
+        CoverageTarget::new(file!(), UNCALLED_LINE..=UNCALLED_LINE),
+    ];
     config.coverage.targets_file = None;
     let report = check(&config, gens::int(-100i32..=100), |x| branchy(x) == 2);
     let page = report.coverage_html.clone().expect("grid written");
@@ -851,7 +990,6 @@ fn the_coverage_grid_is_written() {
     let html = std::fs::read_to_string(&page).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(html.contains("ephyra::runner::tests::branchy"), "function listed");
-    assert!(html.contains("\"file_index\""), "targets embedded");
     assert!(html.contains("fn branchy(x: i32) -> i32 {"), "source embedded");
     // The page embeds this very file as source, so look at the script
     // tag rather than for the placeholder's absence.
@@ -877,6 +1015,14 @@ fn the_coverage_grid_is_written() {
         "{data}"
     );
     assert_eq!(data["targets"][0]["hits"], 0);
+    let target = &data["targets"][1];
+    let file = target["file_index"].as_u64().expect("target links to a rendered file") as usize;
+    assert_eq!(target["hits"], 0);
+    assert!(data["files"][file]["functions"].as_array().unwrap().iter().any(|f| {
+        f["name"] == "ephyra::runner::tests::uncalled"
+            && f["inputs"] == 0
+            && f["lines"].as_array().unwrap().iter().any(|l| l[0] == UNCALLED_LINE && l[1] == 0)
+    }));
 }
 
 #[cfg(feature = "coverage")]

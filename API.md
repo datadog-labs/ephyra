@@ -36,7 +36,7 @@ Constructors in `gens`:
 | `vec(elem)`, then `.len(range)` | One element generator. |
 | `option(g)`, `result(ok, err)` | |
 | `constant(v)`, `pick_from(vec![..])` | |
-| `one_of(vec![g.boxed(), ..])`, `frequency(vec![(w, g.boxed()), ..])` | Call `.boxed()` on the result for a `BoxGen`. |
+| `one_of(vec![g.boxed(), ..])`, `frequency(vec![(w, g.boxed()), ..])` | Call `.boxed()` on the result for a `BoxGen`. Combinators, like `map`: no shrinker, and mutation generates afresh (a value does not say which alternative made it). For alternatives that shrink, use an enum with `#[derive(Arbitrary)]` or `dependent` over an index. |
 | `recursive(depth, leaf, \|inner\| ..)` | A bounded recursive type. |
 | `sized(\|size\| gen)` | Has no shrinker. |
 | `dependent(outer, \|a\| inner)` | Returns `(A, B)`. |
@@ -56,7 +56,7 @@ Combinators (`GenExt`):
 | `.and_then(f)` | No | Rarely; prefer `dependent` |
 | `.iso(forward, back)` | Yes, through a bijection | Newtypes and wrappers |
 | `.dependent(\|a\| gen_b)` | Yes; returns `(A, B)` | A query over a schema, an index into a length |
-| `.filter("why", pred)` | Filters candidates and mutants too; discards after 100 misses | Rare exclusions; construct valid values instead |
+| `.filter("why", pred)` | Filters candidates and mutants too; discards after 100 misses (a panic in code that then gets the rejected value counts as the discard) | Rare exclusions; construct valid values instead |
 | `.with_shrink(f)` | Adds candidates, tried first | A shrinker on the final type |
 | `.with_mutate(f)` | Replaces the mutator | A custom mutator |
 | `.collect::<C>()` | Yes | `Vec<(K, V)>` into a map |
@@ -95,7 +95,15 @@ enum Op {
 // gens::vec(ephyra::any::<Op>()).len(0..=40)
 ```
 
-Recursive derived types have no depth bound; use `gens::recursive`.
+Recursive types: `#[ephyra(max_depth = N)]` bounds fields that hold the type
+itself (`Box<Self>`, `Vec<Self>`, `Option<Box<Self>>`). A value shrinks to its
+children first, then field by field; mutation keeps the bound.
+
+```rust
+#[derive(Clone, Debug, ephyra::Arbitrary)]
+#[ephyra(max_depth = 4)]
+enum Expr { Lit(i8), Add(Box<Expr>, Box<Expr>) }
+```
 
 Verifying generators: `check_generator`, `check_shrinker` and `check_mutator`
 run through `check`, so they shrink and replay like a property. Mark a
@@ -104,13 +112,16 @@ generator and its support predicate with `#[ephyra::generator(pred, metrics
 
 ## Properties
 
-A property takes the generated value and returns `()`, `bool`,
-`Result<_, E: Debug>` or `TestResult`. A panic anywhere in it, including in
-the code under test, is a failure, with its message and location.
+A property takes the generated value and returns `()`, `bool`, `TestResult`
+or a `Result<_, E: Debug>` of one of these: `Err` is a failure, and `Ok` takes
+the verdict of its value (`Ok(false)` fails). Map an `Ok` value that is no
+verdict to `()`. A panic anywhere in it, including in the code under test, is
+a failure, with its message and location.
 
 - Prefer `()` with `assert!` and `assert_eq!` (which prints both values).
-- Skip inputs that don't apply with `ephyra::assume!(cond)`; too many
-  discards end the run with `GaveUp`.
+- Use `ephyra::assume!(cond)` to skip inputs that do not apply. The run
+  reports `GaveUp` if it exceeds the discard limit or would otherwise pass
+  with only discarded inputs.
 - Shrinking keeps "the same failure": the same kind and, for a panic, the
   same file and line. Give each check its own `assert!` line so shrinking
   never drifts from one bug to another. An `Err` or `TestResult::fail` from
@@ -120,15 +131,20 @@ the code under test, is a failure, with its message and location.
   inputs has a property.
 - Not caught: stack overflow, `abort`, segmentation faults, infinite loops,
   out-of-memory. Run code that can do these in a child process with a
-  timeout. `Config::timeout_ms` limits the whole run, not one test.
+  timeout. `Config::timeout_ms` limits the whole run, not one test. Panics
+  in an input's own `Debug`, `Clone` or `Drop` and in a sink are not caught
+  either.
 
 ## Running
+
+The run checks its time limits between inputs. Neither limit can interrupt
+a generator or property call.
 
 ```rust
 let config = Config::default()
     .tests(20_000)                           // passing tests to require
     .seed(7)                                 // a reproducible run
-    .budget(Duration::from_secs(600))        // stop the random phase early
+    .budget(Duration::from_secs(600))        // stop the random phase or a search loop early
     .name("decode_never_panics")             // the regressions file's name
     .no_regressions();                       // don't save or replay .ephyra/regressions
 let report = check(&config, generator, property);
@@ -149,6 +165,7 @@ Environment variables (no recompilation):
 | Variable | Effect |
 |---|---|
 | `EPHYRA_TESTS`, `EPHYRA_SEED`, `EPHYRA_BUDGET_MS`, `EPHYRA_MAX_SIZE` | The budget and the seed |
+| `EPHYRA_TIMEOUT_MS` | Set the run timeout in milliseconds |
 | `EPHYRA_REPLAY=seed:iteration` | Test that one input first; the report prints the line |
 | `EPHYRA_FAILURES=N` | Collect up to N distinct failures instead of stopping at the first |
 | `EPHYRA_SHRINK=0` | Report the original failing input |
@@ -156,10 +173,9 @@ Environment variables (no recompilation):
 | `EPHYRA_REPORT_JSON=path` | Append each report as a JSON line |
 | `EPHYRA_COVERAGE_HTML=dir` | Write the coverage grid page (instrumented builds) |
 
-A failing input is saved to `.ephyra/regressions/<name>.jsonl` under the
-working directory and replayed first next time; a failure at "iteration 0"
-on a rerun may be that replay. Delete the file, or set
-`EPHYRA_REGRESSIONS=0`, after fixing the bug.
+With the default `json` feature, the runner saves reproducible failures to `.ephyra/regressions/<name>.jsonl` and replays them before searching. For a mutation, it saves the original draw and the sequence of mutation iterations. If it cannot reconstruct the input, as with a mutation of a fixture, it warns and skips saving it. Set `EPHYRA_REGRESSIONS=0` to disable saving and replay.
+
+By default, calls to `check` in the same test share a property name. An input from one generator can look stale to another. Give each property a distinct `Config::name`. Keep the original name for the property that saved the input so it can still replay it.
 
 ## Many failures in one run
 
@@ -171,11 +187,13 @@ let config = Config::default().failures(10);          // or EPHYRA_FAILURES=10
 #[ephyra::test(gen = cases(), failures = 10)]         // the attribute form
 ```
 
-The run goes on until it has `n` distinct failures (or the budget ends).
-Each new failure is shrunk while keeping its signature, remembered as a
-regression, and reported with its own `reproduce:` line; repeats are only
-counted. `report.failures` lists them all (`signature`, `count`, `failure`);
-`report.failure` is still the first.
+The run goes on until it has `n` distinct failures, or its tests or time run
+out; failing inputs count as tests, as passing ones do. Each new failure is
+shrunk while keeping its signature and reported with its own `reproduce:`
+line. Failures with a replay point that reproduce when rerun are
+remembered as regressions. Repeats are only counted. `report.failures`
+lists them all (`signature`, `count`, `failure`); `report.failure` is still
+the first.
 
 A failure's signature, first match wins:
 
@@ -206,42 +224,51 @@ ephyra: FAILED, property panicked: assertion `left == right` failed: step 4: Get
 
 In code: `report.status` (`Passed`, `Failed`, `GaveUp`, `TimedOut`,
 `Aborted`), `report.passed()`, `report.counterexample()`, `report.failure`
-(`kind`, `message`, `location`, `original`, `shrunk`, `replay`, `flaky`),
+(`kind`, `message`, `location`, `original`, `shrunk`, `replay`, `seed`, `flaky`),
 `report.tests`, `report.iterations`, `report.discarded`, `report.labels`,
 `report.health`, `report.to_json()`.
+
+A passing `#[ephyra::test]` prints the full report to standard output. Use `cargo test -- --show-output` or `cargo test -- --nocapture` to see it.
+
+Both `#[ephyra::test]` and `report.assert_passed()` write selected warnings directly to standard error, even when the Rust test harness hides the report. These include ignored settings, stale regressions, unmet `cover` conditions, and replay points that did not reproduce a failure. Identical warnings about shared settings, coverage, or output appear once per process. To see the full report from `check`, print it yourself.
 
 Health warnings worth acting on (`report.health[i].kind`):
 
 | Kind | Meaning |
 |---|---|
 | `flaky` | The failure didn't reproduce on a rerun, so it wasn't shrunk: look for state, time or threads |
+| `replay` | The run ended before it tested the replay point. |
+| `regressions` | The run skipped stored inputs, or could not save a failure or replay a stored input reliably. Check the warning for the cause. |
 | `shrink_budget` | Shrinking stopped early; raise `config.shrink.max_steps` |
+| `shrinker_panicked` | The shrinker panicked, so a smaller counterexample may exist; `check_shrinker` finds the panic |
+| `signature_panicked`, `mutator_panicked` | `Config::signature`, or the mutator during localization, panicked; the report goes on without it |
 | `cover` | A `cover(cond, label)` share was below 5% |
 | `coverage_plateau` | Coverage stopped growing: the generator is too narrow |
 | `slow_generation` | Generation dominates the time |
 | `config_env` | An `EPHYRA_*` variable has a bad value |
+| `replay_discarded` | The generator or the property discarded the `EPHYRA_REPLAY` input, so the replay tested nothing |
+| `search_error` | A custom search returned `Err`. An otherwise passing run is `Aborted`. |
 
 ## Your own loop: `Run`
 
-`check` is this loop:
+`check` uses this loop for random testing. If the run can continue and has seeds to mutate, `check` runs a targeted phase before `finish`.
 
 ```rust
 let mut run = Run::new(&config, generator, property);
-if !run.remembered() {                      // replays EPHYRA_REPLAY and saved regressions
-    while run.wants_more() {                // tests, budget, discards, a failure
-        let Some(input) = run.draw() else { continue };
-        let tested = run.test(&input);      // .passed() .failed() .novelty() .score()
-        if tested.passed() { run.keep(input.value, &tested); }
-    }
+// The first `wants_more` replays EPHYRA_REPLAY and the saved regressions.
+while run.wants_more() {                    // tests, budget, discards, a failure
+    let Some(input) = run.draw() else { continue };
+    let tested = run.test(&input);          // .passed() .failed() .novelty() .score()
+    if tested.passed() { run.keep(input.value, &tested); }
 }
 let report = run.finish();                  // shrinks, localizes, saves, reports
 ```
 
-Other steps: `run.mutate(&parent)`, `run.pool_pick()`,
-`run.keep_always(value, score)`, `run.failure()`, `run.shrink()`,
-`run.reproduces(&candidate)`, `run.shrunk_to(minimal)`, `run.report()` and,
-with coverage, `run.suspects()`. [examples/custom_loop.rs](crates/ephyra/examples/custom_loop.rs)
-is a complete one.
+A failing replay point always stops the search. Distinct failures from stored regressions count toward `Config::failures`. Check the report from `run.finish()` even if the loop body never ran.
+
+If your loop uses neither `wants_more` nor a built-in search loop, call `run.remembered()` before searching. If it returns `true`, stop and call `run.finish()`.
+
+Other steps include `run.mutate(&parent)`, `run.pool_pick()`, `run.keep_always(value, score)`, `run.failure()`, `run.shrink()`, `run.reproduces(&candidate)`, `run.shrunk_to(minimal)`, `run.report()` and, with coverage, `run.suspects()`. See the [complete example](crates/ephyra/examples/custom_loop.rs).
 
 A loop that alternates fresh draws with mutants of inputs that reached new
 code, through the run's own pool:
@@ -259,12 +286,14 @@ while run.wants_more() {
 }
 ```
 
-Shipped loops (`ephyra::loops`, [examples/shipped_loops.rs](crates/ephyra/examples/shipped_loops.rs))
-take `(&mut run, &mut pool, fuel)`: `fuzz` (inputs reaching new coverage
-become seeds; plain random testing without coverage), `target` (seeds
-ranked by `target(score)`), `perf_fuzz` (toward slow inputs), and with the
-`coverage` feature `localize(&mut run, fuel, patience)`. `fuel` counts draws
-and mutations and ignores `Config::tests`; call `run.finish()` afterwards.
+The [built-in search loops](crates/ephyra/examples/shipped_loops.rs) in `ephyra::loops` take `(&mut run, &mut pool, fuel)`. `fuzz` keeps inputs that reach new coverage and uses random testing without coverage. `target` ranks seeds by `target(score)`. `perf_fuzz` searches for slow inputs.
+
+The first iteration replays remembered inputs. `fuel` counts only draws and mutations. These loops ignore `Config::tests` and the discard limit but honor the time budget and timeout. With the `coverage` feature, you can use `localize(&mut run, fuel, patience)` to analyze a failure. Call `run.finish()` to get the report.
+
+`fuzz`, `target` and `perf_fuzz` check both limits before each iteration
+and the timeout again when fuel runs out. If both limits expire, the
+timeout takes priority. After a failure, `localize` and `causality`
+use their own limits.
 
 Pools: `Fifo::new()`, `Fifo::with_energy(n)`, `Heap::new()`, `Filo`,
 `Singleton::new(policy)`, `DoubleQueue::new()`. Each seed gets 100 mutations
@@ -301,15 +330,19 @@ loops::fuzz(&mut run, &mut pool, 200_000);
    a module path (`mycrate::parser`); it covers the crate's methods too, so
    don't copy the `<...>` of demangled method names. `#[ephyra::test]`
    defaults to the test crate's own name, which is right for tests inside
-   the project and wrong for a separate test crate: check the `coverage:`
-   line of the first report names the crate you meant.
+   the project and wrong for a separate test crate. Run
+   `cargo test -- --show-output` and check that the `coverage:` line
+   names the crate under test.
 
 Run with one test thread (`RUST_TEST_THREADS=1`): counters are
 process-global. For a file and line view, set `EPHYRA_COVERAGE_HTML=dir` (or
 use `ephyra test`, which writes `.ephyra/coverage/<property>.html`). The
-report then shows `coverage: 3 of 5 functions in `tlv`
-reached`, `never reached: ...` and `partly covered: ...` (in code,
-`report.coverage`). Add targets to steer at unreached code:
+report shows ``coverage: 3 of 5 functions in `tlv` reached`` and lists
+unreached and partly covered functions in `report.coverage`.
+
+Uncalled functions count as never reached if the test binary includes their coverage mappings. For integration tests, the linker can omit mappings even in modules the tests use. To retain more mappings, put properties in the crate under test or set `codegen-units = 1` in the active Cargo profile.
+
+To guide the search toward unreached code, add a target with
 `config.coverage.targets.push(ephyra::config::CoverageTarget::new("src/parser.rs", 120..=140))`,
 or one JSON line per target in `.ephyra/targets.jsonl`. Fault localization
 runs on a failure with coverage on and adds `suspects` to the report

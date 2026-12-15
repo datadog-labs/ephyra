@@ -1,0 +1,22 @@
+{
+ "id": "replay-mixes-map-entries",
+ "title": "A map with values assigned to different keys replays as the saved input",
+ "class": "replay-fidelity",
+ "symptom": "wrong-result",
+ "issue": null,
+ "cause": "The replay comparison sorted words and punctuation separately and lost the association between keys and values.",
+ "reported_by": "Bruno Volpato, #73",
+ "fixed_by": "Bruno Volpato, #73",
+ "oracles": [
+  {
+   "target": "test:replay_contract",
+   "name": "a_saved_failure_is_replayed_for_its_own_property_only"
+  }
+ ],
+ "regression": [
+  {
+   "target": "lib",
+   "name": "runner::remember::tests::reordering_preserves_map_entries_and_ordered_fields"
+  }
+ ]
+}

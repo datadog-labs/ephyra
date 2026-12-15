@@ -20,8 +20,16 @@
 //! [`check`](crate::check) applies overrides from the environment on top of
 //! the configuration it is given, so a run can be steered without editing
 //! code. Precedence: code < `EPHYRA_CONFIG` file < `EPHYRA_*`
-//! variables. Problems (unknown `EPHYRA_*` names, unparsable values) are
-//! reported as `config_env` health warnings, never silently ignored.
+//! variables. Unknown `EPHYRA_*` names and invalid values produce
+//! `config_env` health warnings. On passing runs, `#[ephyra::test]` and
+//! [`Report::assert_passed`](crate::Report::assert_passed) write each
+//! distinct warning to standard error once per process.
+//!
+//! The file overrides only the fields it contains. For example,
+//! `{ "shrink": { "max_steps": 5 } }` preserves `shrink.enabled`.
+//! `null` clears an optional setting. A replay point and a coverage target
+//! list are each replaced as a whole. If the file is invalid, none of its
+//! settings apply.
 //!
 //! | Variable | Field |
 //! |---|---|
@@ -106,8 +114,11 @@ pub struct Config {
     /// Number of passing tests required before the property is considered
     /// to hold. Discarded inputs do not count. Default 10 000.
     pub tests: u64,
-    /// Stop the random phase after this many milliseconds even if fewer than
-    /// `tests` inputs have passed; the report says so. Default none.
+    /// Time budget in milliseconds for the random phase and the search
+    /// [`loops`](crate::loops) (`fuzz`, `target` and `perf_fuzz`). They share
+    /// the same budget, starting after coverage setup. Even a zero budget
+    /// allows the run to try one input. The report says if the budget
+    /// stopped the search early. Default none.
     pub budget_ms: Option<u64>,
     /// Seed for the run. `None` picks a fresh random seed; the seed actually
     /// used is always in the report.
@@ -116,10 +127,17 @@ pub struct Config {
     /// the size is `floor(log2(i + 1))`, capped here. This spends twice as
     /// many generation attempts at each successive size. Default 100.
     pub max_size: usize,
+    /// The random and targeted phases share this limit. The search
+    /// [`loops`](crate::loops) use fuel instead.
+    ///
     /// Give up once more than `max_discard_ratio * tests` inputs have been
-    /// discarded. Default 10.
+    /// discarded. A run that would otherwise pass with only discarded
+    /// inputs also gives up. Default 10.
     pub max_discard_ratio: f64,
-    /// Stop with `TimedOut` after this many milliseconds. Default none.
+    /// Run timeout in milliseconds, measured from the end of coverage setup.
+    /// The random and targeted phases check it between inputs. The search
+    /// [`loops`](crate::loops) also check it after the last iteration and
+    /// report `TimedOut` even if the budget has expired. Default none.
     pub timeout_ms: Option<u64>,
     /// Attempts a `filter` makes before discarding the input. Default 100.
     pub filter_max_attempts: usize,
@@ -133,7 +151,8 @@ pub struct Config {
     /// How many distinct failures to look for. At 1 (the default) the run
     /// stops at the first failure. Above 1 it goes on until it has found
     /// this many failures with distinct signatures (see
-    /// [`signature`](crate::signature)) or the tests or time run out; each
+    /// [`signature`](crate::signature)) or the tests or time run out
+    /// (failing inputs count toward `tests`, as passing ones do); each
     /// is shrunk while keeping its signature, remembered and listed in
     /// [`Report::failures`](crate::Report::failures).
     pub failures: usize,
@@ -391,7 +410,7 @@ pub struct RegressionsConfig {
     /// `.ephyra/regressions`, relative to the working directory (the
     /// crate root under `cargo test`).
     pub dir: PathBuf,
-    /// Append the shrunk failing input on failure. Default true.
+    /// Save reproducible failures in the regressions file. Default true.
     pub save: bool,
     /// Replay stored entries before random testing. Default true.
     pub replay: bool,
@@ -557,7 +576,8 @@ impl Config {
     /// Set [`signature`](Self::signature): name each failure with `f`
     /// when the property did not call [`signature`](crate::signature).
     /// Failures with the same name count as one; only matters with
-    /// [`failures`](Self::failures) above 1.
+    /// [`failures`](Self::failures) above 1. A failure on which `f` panics
+    /// is named by default, with a warning in the report.
     ///
     /// ```
     /// use ephyra::{check, gens, Config, TestResult};
@@ -619,6 +639,16 @@ impl Config {
         serde_json::from_str(json)
     }
 
+    /// Apply the file to a copy so that an invalid group cannot leave partial changes.
+    #[cfg(feature = "json")]
+    fn with_json(&self, json: &str) -> Result<Self, serde_json::Error> {
+        let mut parsed = Self::from_json(json)?;
+        // Serde skips the callback even if the file has a `signature` key.
+        parsed.signature = self.signature.clone();
+        let mut config = self.clone();
+        config.overlay(parsed, &serde_json::from_str(json)?)?;
+        Ok(config)
+    }
 
     /// Apply `EPHYRA_*` overrides from `vars`, returning the new
     /// configuration and a description of every problem encountered.
@@ -636,7 +666,7 @@ impl Config {
             #[cfg(feature = "json")]
             match std::fs::read_to_string(path) {
                 Ok(text) => {
-                    match Self::from_json(&text) {
+                    match self.with_json(&text) {
                         Ok(from_file) => self = from_file,
                         Err(e) => problems.push(format!("EPHYRA_CONFIG={path}: invalid JSON: {e}")),
                     }
@@ -728,6 +758,52 @@ impl Config {
     }
 }
 
+/// Copy only the named fields from the parsed file. Recurse into the groups
+/// after `;`. This avoids serializing code settings such as infinite ratios
+/// and non-UTF-8 paths. The exhaustive pattern catches missing fields at
+/// compile time.
+#[cfg(feature = "json")]
+macro_rules! overlay {
+    ($($t:ident { $($field:ident),* $(; $($group:ident),*)? })*) => {$(
+        impl $t {
+            fn overlay(
+                &mut self,
+                parsed: Self,
+                json: &serde_json::Value,
+            ) -> Result<(), serde_json::Error> {
+                // serde also reads a struct from an array of its fields.
+                let Some(json) = json.as_object() else {
+                    let expected = concat!("struct ", stringify!($t));
+                    let found = serde::de::Unexpected::Seq;
+                    return Err(serde::de::Error::invalid_type(found, &expected));
+                };
+                let $t { $($field,)* $($($group,)*)? } = parsed;
+                $(if json.contains_key(stringify!($field)) {
+                    self.$field = $field;
+                })*
+                $($(if let Some(json) = json.get(stringify!($group)) {
+                    self.$group.overlay($group, json)?;
+                })*)?
+                Ok(())
+            }
+        }
+    )*};
+}
+#[cfg(feature = "json")]
+overlay! {
+    Config {
+        tests, budget_ms, seed, max_size, max_discard_ratio, timeout_ms, filter_max_attempts,
+        name, replay, failures, signature;
+        shrink, target, coverage, locate, regressions, report
+    }
+    ShrinkConfig { enabled, max_steps, timeout_ms }
+    TargetConfig { tests, pool_size, energy, explore }
+    CoverageConfig { enabled, filter, guided, profraw_dir, min_cover, targets, targets_file, html }
+    LocateConfig { enabled, neighbourhood, top }
+    RegressionsConfig { dir, save, replay }
+    ReportConfig { truncate_debug_at, json_path, samples, observations }
+}
+
 fn parse_bool(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
@@ -789,21 +865,70 @@ mod tests {
     #[cfg(feature = "json")]
     #[test]
     fn config_file_then_variables() {
-        let dir = std::env::temp_dir().join(format!("ephyra-config-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cfg.json");
-        std::fs::write(&path, r#"{ "tests": 7, "max_size": 3 }"#).unwrap();
-        let (config, problems) = Config::default().apply_env_vars(vars(&[
-            ("EPHYRA_CONFIG", path.to_str().unwrap()),
-            ("EPHYRA_TESTS", "9"),
-        ]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cfg.json");
+        let file = ("EPHYRA_CONFIG", path.to_str().unwrap());
+        let code = Config::default().tests(50).seed(7).failures(3).no_regressions();
+        std::fs::write(&path, r#"{ "max_size": 5 }"#).unwrap();
+        let (config, problems) = code.clone().apply_env_vars(vars(&[file]));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config, code.clone().max_size(5));
+
+        std::fs::write(
+            &path,
+            r#"{
+                "tests": 7, "max_size": 3, "timeout_ms": null, "signature": "ignored",
+                "shrink": { "max_steps": 5, "timeout_ms": null }, "target": { "tests": 5 },
+                "coverage": { "guided": true }, "locate": { "top": 4 },
+                "regressions": { "replay": true }, "report": { "samples": 1 }
+            }"#,
+        )
+        .unwrap();
+        let mut code = code
+            .max_discard_ratio(f64::INFINITY)
+            .timeout(Duration::from_secs(1))
+            .signature(|_| "one".to_string())
+            .no_shrink();
+        code.target.pool_size = 2;
+        code.coverage.filter = "my_lib".to_string();
+        code.locate.enabled = false;
+        code.report.truncate_debug_at = 80;
+        let mut expected = code.clone();
+        expected.max_size = 3;
+        expected.timeout_ms = None;
+        expected.shrink.max_steps = 5;
+        expected.shrink.timeout_ms = None;
+        expected.target.tests = 5;
+        expected.coverage.guided = true;
+        expected.locate.top = 4;
+        expected.regressions.replay = true;
+        expected.report.samples = 1;
+        let (config, problems) = code.clone().apply_env_vars(vars(&[file, ("EPHYRA_TESTS", "9")]));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(config.tests, 9, "variables beat the file");
-        assert_eq!(config.max_size, 3, "the file beats the defaults");
-        let (_, problems) =
-            Config::default().apply_env_vars(vars(&[("EPHYRA_CONFIG", "/nonexistent/cfg.json")]));
+        expected.tests = 9;
+        assert_eq!(config, expected, "the file changes what it mentions");
+
+        for text in [
+            "",
+            "5",
+            "null",
+            "[7]",
+            r#"{ "tests": 7, "max_size": null }"#,
+            r#"{ "tests": 7, "shrink": null }"#,
+            r#"{ "tests": 7, "shrink": [true] }"#,
+            r#"{ "tests": 7, "shrink": { "enabled": true, "max_steps": "5" } }"#,
+            r#"{ "tests": 7, "replay": { "seed": 1 } }"#,
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let (config, problems) = code.clone().apply_env_vars(vars(&[file]));
+            assert_eq!(problems.len(), 1, "{text}: {problems:?}");
+            assert!(problems[0].contains("EPHYRA_CONFIG"), "{problems:?}");
+            assert_eq!(config, code, "{text}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        let (_, problems) = code.apply_env_vars(vars(&[file]));
         assert_eq!(problems.len(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(feature = "json")]

@@ -1,0 +1,16 @@
+diff --git a/crates/ephyra-cli/src/index.rs b/crates/ephyra-cli/src/index.rs
+--- a/crates/ephyra-cli/src/index.rs
++++ b/crates/ephyra-cli/src/index.rs
+@@ -431,9 +431,9 @@
+                 out.extend(path.iter().skip(2).cloned());
+                 return Some(out);
+             },
+-            "crate" => (Vec::new(), &path[1..]),
+-            "self" => (module.to_vec(), &path[1..]),
+-            "super" => {
++            "crate" if false => (Vec::new(), &path[1..]),
++            "self" if false => (module.to_vec(), &path[1..]),
++            "super" if false => {
+                 let ups = path.iter().take_while(|s| *s == "super").count();
+                 (module[..module.len().saturating_sub(ups)].to_vec(), &path[ups..])
+             },

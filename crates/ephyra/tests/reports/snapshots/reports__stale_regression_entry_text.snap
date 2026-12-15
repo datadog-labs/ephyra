@@ -11,4 +11,4 @@ ephyra: ok, 200 tests passed (138 distinct, 0 discarded) in [time], seed 24301
   sample (random, iteration 7, size 3): [3]
   sample (random, iteration 31, size 5): [8, 4, 6, 7]
   sample (random, iteration 104, size 6): [9, 1, 0, 3, 4, 7]
-  warning [regressions]: stored input 1:0 no longer matches the generator (stored [999], regenerated []); delete the entry or rerun the property
+  warning [regressions]: stored input 1:0 no longer matches the generator (stored [999], regenerated []). If multiple checks share a name, give each a distinct Config::name

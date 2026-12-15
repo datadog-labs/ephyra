@@ -10,10 +10,15 @@ use std::collections::{
     HashSet,
 };
 
-use crate::gens::{
-    self,
-    BoxGen,
-    GenExt,
+use crate::{
+    Source,
+    gens::{
+        self,
+        BoxGen,
+        Gen,
+        GenExt,
+    },
+    hooks::ShrinkVisitor,
 };
 
 /// Types with a default generator. Use [`any`] to obtain it.
@@ -50,7 +55,13 @@ macro_rules! impl_arbitrary_int {
     ($($t:ty),*) => {$(
         impl Arbitrary for $t {
             fn arbitrary() -> BoxGen<Self> {
-                gens::frequency(vec![(1, gens::edges::<$t>(..).boxed()), (7, gens::int::<$t>(..).boxed())]).boxed()
+                // The edges one time in eight. The hooks are those of the full
+                // range, which hold for every value of the type.
+                let full = gens::int::<$t>(..);
+                gens::frequency(vec![(1, gens::edges::<$t>(..).boxed()), (7, full.boxed())])
+                    .with_shrink(move |value, visit| full.shrink(value, visit))
+                    .with_mutate(move |value, g| full.mutate(value, g))
+                    .boxed()
             }
         }
     )*};
@@ -69,25 +80,41 @@ macro_rules! impl_arbitrary_float {
     ($($t:ident: $unit:ident, $bits:ident);*) => {$(
         impl Arbitrary for $t {
             fn arbitrary() -> BoxGen<Self> {
+                // `pick_from` shrinks toward earlier entries, so list them in
+                // the order the float shrinker reduces: by magnitude, the
+                // positive value before the negative one, NaN last. Any other
+                // order lets the two shrinkers undo each other (0.5 -> 1.0 -> 0.5).
                 const SPECIALS: [$t; 14] = [
                     0.0,
                     -0.0,
-                    1.0,
-                    -1.0,
+                    $t::from_bits(1), // the smallest subnormal
+                    $t::MIN_POSITIVE,
+                    $t::EPSILON,
                     0.5,
                     -0.5,
-                    $t::NAN,
-                    $t::INFINITY,
-                    $t::NEG_INFINITY,
+                    1.0,
+                    -1.0,
                     $t::MAX,
                     $t::MIN,
-                    $t::EPSILON,
-                    $t::MIN_POSITIVE,
-                    $t::from_bits(1), // the smallest subnormal
+                    $t::INFINITY,
+                    $t::NEG_INFINITY,
+                    $t::NAN,
                 ];
                 const FRACTIONS: [$t; 4] = [0.0, 0.5, 0.25, 0.1];
+                // Special values shrink to the plain ones at the start of the
+                // list, not to all before them: NaN is not simpler than the
+                // smallest subnormal.
+                let special = |g: &mut Source| *g.pick(&SPECIALS);
+                let plain = |value: &$t, visitor: &mut ShrinkVisitor<'_, $t>| {
+                    let index = SPECIALS.iter().position(|s| s == value).unwrap_or(0);
+                    SPECIALS[..index.min(6)].iter().try_for_each(|s| visitor(*s))
+                };
+                // The mix below only generates. The hooks are the bit patterns',
+                // which hold for every value of the type, with the plain special
+                // values first.
+                let bits = gens::$bits();
                 gens::frequency(vec![
-                    (1, gens::pick_from(SPECIALS.to_vec()).boxed()),
+                    (1, special.boxed()),
                     (
                         2,
                         (gens::int(-100i32..=100), gens::int(0usize..4))
@@ -95,8 +122,13 @@ macro_rules! impl_arbitrary_float {
                             .boxed(),
                     ),
                     (2, gens::$unit().boxed()),
-                    (3, gens::$bits().boxed()),
+                    (3, bits.boxed()),
                 ])
+                .with_shrink(move |value, visit| {
+                    plain(value, visit)?;
+                    bits.shrink(value, visit)
+                })
+                .with_mutate(move |value, g| bits.mutate(value, g))
                 .boxed()
             }
         }
@@ -207,6 +239,44 @@ mod tests {
             Source,
         },
     };
+
+    #[test]
+    fn any_float_has_no_two_step_shrink_cycle() {
+        // Found by ephyra-agent: the special values shrank toward earlier
+        // entries of their list, the float shrinker the other way (0.5 -> 1.0 -> 0.5).
+        fn check<T: Arbitrary + Clone + std::fmt::Debug>(values: &[T]) {
+            let g = crate::any::<T>();
+            let key = |v: &T| format!("{v:?}");
+            for v in values {
+                for c in g.shrink_candidates(v) {
+                    let back = g.shrink_candidates(&c).iter().any(|d| key(d) == key(v));
+                    assert!(!back, "{v:?} -> {c:?} -> {v:?}");
+                }
+            }
+        }
+        check(&[
+            0.5f64,
+            -0.5,
+            1.0,
+            -1.0,
+            f64::MAX,
+            f64::MIN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ]);
+        check(&[
+            0.5f32,
+            -0.5,
+            1.0,
+            -1.0,
+            f32::MAX,
+            f32::MIN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ]);
+    }
 
     #[test]
     fn std_types_have_default_generators() {

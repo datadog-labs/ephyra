@@ -44,14 +44,20 @@
 //!     v.len() <= 100
 //! });
 //! let mut pool = loops::Heap::new();
-//! loops::target(&mut run, &mut pool, 400);
+//! if !run.remembered() {
+//!     loops::target(&mut run, &mut pool, 400);
+//! }
 //! let best = pool.best().map(|seed| seed.feedback.score);
 //! run.finish().assert_passed();
 //! assert!(best.is_some());
 //! ```
 //!
-//! Every loop runs for `fuel` iterations (each a draw or a mutation) or
-//! until the property fails or the generator panics, and leaves the
+//! The first iteration of each of the three tests the
+//! [remembered](Run::remembered) inputs, unless the run already did. The loop
+//! runs for `fuel` iterations (each a draw or a mutation), or until the
+//! property fails, the generator panics, or the run's time limits
+//! ([`Config::budget_ms`](crate::Config::budget_ms) and
+//! [`Config::timeout_ms`](crate::Config::timeout_ms)) end it, and leaves the
 //! report to [`Run::finish`]. The steps behind them are public, so a loop
 //! that fits none of the three is a page of code: see
 //! `examples/custom_loop.rs`.
@@ -479,7 +485,7 @@ impl<T: Clone> SeedPool<T, Validity> for DoubleQueue<T> {
 
 /// The shared loop shape, for up to `fuel` iterations: ask the pool, draw or
 /// mutate, test, turn the verdict into feedback with `score`, and invest it
-/// when `useful` says so. Stops early at a failure.
+/// when `useful` says so. Stops early at a failure and at the time limits.
 fn drive<G, R, P, S>(
     run: &mut Run<G, P>,
     pool: &mut S,
@@ -495,8 +501,12 @@ fn drive<G, R, P, S>(
 {
     for _ in 0..fuel {
         if !step(run, pool, &score, &useful) {
-            break;
+            return;
         }
+    }
+    // The last iteration can exceed the timeout without another step to check it.
+    if fuel > 0 && run.report().status == Status::Passed {
+        run.timed_out();
     }
 }
 
@@ -514,7 +524,7 @@ where
     P: FnMut(G::Value) -> R,
     S: SeedPool<G::Value, Validity> + ?Sized,
 {
-    if !run.carry_on() || run.report().status != Status::Passed {
+    if !run.searching() || run.out_of_time() {
         return false;
     }
     let (input, mutated) = match pool.sample() {
@@ -536,7 +546,10 @@ where
         .filter(|feedback| feedback.valid || pool.wants_invalid())
         .filter(|feedback| useful(pool, feedback));
     match invest {
-        Some(feedback) => pool.invest(input.value, feedback),
+        Some(feedback) => {
+            run.note_tested_seed();
+            pool.invest(input.value, feedback);
+        },
         None if mutated => pool.revise(),
         None => {},
     }
@@ -1148,7 +1161,7 @@ mod tests {
         assert_eq!(report.status, Status::Failed, "{report}");
         let failure = report.failure.as_ref().unwrap();
         assert_eq!(failure.counterexample().debug, "[3, 1, 2, 0, 3, 1]");
-        assert!(report.to_string().contains("found in the targeted phase"), "{report}");
+        assert!(report.to_string().contains("found by mutation"), "{report}");
     }
 
     #[test]
