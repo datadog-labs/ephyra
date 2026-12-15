@@ -1,0 +1,28 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index f4c5384..359e6e5 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -653,20 +653,19 @@ fn run_args(
+                 [("package", &spec.package), ("target", &spec.target), ("test", &spec.test)]
+             {
+                 if let Some(value) = value
+-                    && (value.is_empty() || value.starts_with('-'))
++                    && value.is_empty()
+                 {
+                     return Err(format!("`{value}` is not the name of a {what}"));
+                 }
+             }
+             let package =
+                 spec.package.as_deref().ok_or("the report does not say which package ran it")?;
+-            let package = format!("--package={package}");
+             if spec.kind == "example" {
+                 let target =
+                     spec.target.as_deref().ok_or("the report does not name the example")?;
+-                vec!["run".to_string(), package, format!("--example={target}")]
++                ["run", "-p", package, "--example", target].map(String::from).into()
+             } else {
+-                vec!["test".to_string(), package, "--tests".to_string()]
++                ["test", "-p", package, "--tests"].map(String::from).into()
+             }
+         },
+     };

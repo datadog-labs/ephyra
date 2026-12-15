@@ -50,6 +50,17 @@ All notable changes to `ephyra` are documented here. The format follows
   package that imported them was checked for nothing and passed. Where a glob
   of another crate may supply a bare `#[generator]`, it warns. By lupodevelop
   (#155), extended here.
+- `ephyra visualize` passes the names a request or a report gives only as
+  names: a package, example or test name that is empty or starts with `-` is
+  refused with 400, as is a package the workspace does not have (globs and
+  versions too); and a test runs alone, even with `--cargo-args "--
+  --nocapture"`, which used to run every test whose name contained it. By
+  Bruno Volpato (#84).
+- `ephyra visualize` answers only requests for itself: one `Host`,
+  `127.0.0.1` or `localhost` with its port, and on a POST no `Origin` or one
+  of the same. It used to answer any host name, so a DNS-rebinding page could
+  read reports, run logs and source, and it took POSTs from any local port.
+  Its pages cannot be framed. By Bruno Volpato (#85).
 - `#[ephyra::test]` and `#[ephyra::generator]` emit `#[::core::prelude::v1::test]`
   rather than `#[test]`, which resolved through the caller's imports: under
   `use ephyra::*;` or `use ephyra::test;`, every property failed to compile
@@ -217,6 +228,12 @@ All notable changes to `ephyra` are documented here. The format follows
   crates whose functions spell the attributes every way Rust allows, and
   decoys that are another crate's, the index holds exactly ephyra's. Its
   expected answers agree with rustc's expansion of 100 drawn crates.
+- `ephyra-cli`, `a_run_runs_only_what_it_names` and
+  `only_this_server_is_answered`: whatever a run request names, `ephyra
+  visualize` refuses it or runs a command that cargo and the test harness
+  read as that package and example or exactly that test, with no option the
+  user did not give; and whatever its `Host` and `Origin` headers, a request
+  is answered exactly when it is for this server.
 - `tests/report_contract.rs`: one property, what a report says is true: a
   failing report's message is what the property does on the counterexample,
   which fails the way the found input did; its replay point and seed reproduce

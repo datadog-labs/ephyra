@@ -1,0 +1,24 @@
+{
+ "id": "visualize-request-values-become-flags",
+ "title": "`ephyra visualize` passes a package or test name that starts with `-` to cargo as a flag",
+ "class": "visualize-run",
+ "symptom": "security",
+ "issue": null,
+ "cause": "`POST /api/run` and `reports.jsonl` give the package, example and test names, and the server put them on the command line as separate arguments (`-p NAME`, `--example NAME`, `-- NAME --exact`). A name beginning with `-`, such as `--workspace`, `--ignored` or `--logfile=PATH`, was read as a flag: it changed which tests ran, or where the harness wrote, instead of being refused.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #84",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #84",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::a_run_runs_only_what_it_names"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::run_values_are_names_and_never_flags"
+  }
+ ]
+}

@@ -79,6 +79,13 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`check-misses-relative-paths`](check-misses-relative-paths) | | cli-index | (review of #155) | |
 | [`check-ignores-glob-imports`](check-ignores-glob-imports) | | cli-index | (review of #155) | |
 | [`expansion-test-attribute-captured`](expansion-test-attribute-captured) | | macro-hygiene | (review of #155) | |
+| [`visualize-request-values-become-flags`](visualize-request-values-become-flags) | | visualize-run | Bruno Volpato | Bruno Volpato (#84) |
+| [`visualize-harness-options-widen-the-filter`](visualize-harness-options-widen-the-filter) | | visualize-run | Bruno Volpato | Bruno Volpato (#84) |
+| [`visualize-runs-packages-outside-the-workspace`](visualize-runs-packages-outside-the-workspace) | | visualize-run | Bruno Volpato | Bruno Volpato (#84) |
+| [`visualize-answers-any-host`](visualize-answers-any-host) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
+| [`visualize-trusts-other-local-ports`](visualize-trusts-other-local-ports) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
+| [`visualize-repeated-headers-last-wins`](visualize-repeated-headers-last-wins) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
+| [`visualize-pages-can-be-framed`](visualize-pages-can-be-framed) | | visualize-origin | Bruno Volpato | Bruno Volpato (#85) |
 
 These properties catch the injected bugs.
 
@@ -112,6 +119,16 @@ These properties catch the injected bugs.
 - [`expansions_name_the_test_attribute_by_its_full_path`](../crates/ephyra-macros/src/lib.rs)
   catches `expansion-test-attribute-captured`: whatever the caller imports, the tests the
   macros emit are the standard library's.
+- [`a_run_runs_only_what_it_names`](../crates/ephyra-cli/src/serve.rs) catches the
+  `visualize-run` rows: over drawn run requests (names like flags, globs, versions, partial
+  test names), `--cargo-args` and workspaces, `ephyra visualize` refuses a name it cannot pass
+  as a name, or runs a command that, read as cargo and the test harness read their command
+  lines, selects the named package and example or test and has only the user's and the
+  server's own options; the test binary's own `--list` then selects exactly the named test.
+- [`only_this_server_is_answered`](../crates/ephyra-cli/src/serve.rs) catches the
+  `visualize-origin` rows: over drawn `Host` and `Origin` headers (other names, ports and
+  schemes, repeated, in any case and order), the server answers exactly the requests for
+  itself, refuses the rest with 403 before acting on them, and no answer can be framed.
 - [`passing_output_follows_harness_flags`](../crates/ephyra/tests/passing_report.rs) catches `silent-passing-report`: in every capture mode of the Rust test harness, a passing test shows its report on request and its warnings always.
 
 ## An entry
@@ -126,8 +143,8 @@ These properties catch the injected bugs.
 |---|---|
 | `id` | the directory's name: what went wrong, in a few words |
 | `title` | one line, as an issue title |
-| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, `report-histogram`, `report-visibility`, `coverage-counts`, `coverage-reach`, `cli-index`, `macro-hygiene`, ... |
-| `symptom` | `wrong-result`, `soundness-false-pass`, `false-failure`, `crash`, `non-termination`, `data-loss`, ... |
+| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, `report-histogram`, `report-visibility`, `coverage-counts`, `coverage-reach`, `cli-index`, `macro-hygiene`, `visualize-run`, `visualize-origin`, ... |
+| `symptom` | `wrong-result`, `soundness-false-pass`, `false-failure`, `crash`, `non-termination`, `data-loss`, `security`, ... |
 | `issue` | the GitHub issue, if there is one |
 | `cause` | the root cause, in a sentence |
 | `reported_by`, `fixed_by` | credit |

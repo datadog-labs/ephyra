@@ -24,13 +24,19 @@
 //! environment `run_env` builds: every artifact path pointed into the
 //! directory, `-C instrument-coverage` unless `--no-instrument`, and
 //! [`Options::resolved_target_dir`]. Start the server inside the workspace
-//! so `-p` resolves. "Discover tests" builds the test binaries with `cargo
-//! test --no-run --message-format=json` and lists their tests with `--list`,
-//! into `tests.json`.
+//! so `--package` resolves. "Discover tests" builds the test binaries with
+//! `cargo test --no-run --message-format=json` and lists their tests with
+//! `--list`, into `tests.json`.
 //!
 //! The server binds to `127.0.0.1` only and speaks plain HTTP/1.1 from
-//! the standard library. The only thing it ever starts is `cargo`, on
-//! request, one run at a time; cross-site requests are refused by origin.
+//! the standard library. Each request must have one `Host` naming
+//! `127.0.0.1` or `localhost` on the listening port. A POST may omit
+//! `Origin` or specify one HTTP origin using either name on that port.
+//! Pages include `X-Frame-Options: DENY` to prevent framing.
+//!
+//! The only thing it ever starts is `cargo`, on request, one run at a time.
+//! A request names a package of the workspace and an example or a test. It
+//! cannot add flags to the command: those come from [`Options::cargo_args`].
 
 use std::{
     collections::{
@@ -224,9 +230,6 @@ struct State {
     options: Options,
     stop: Arc<AtomicBool>,
     run: Mutex<Option<RunLog>>,
-    /// Workspace members and their features, from `cargo metadata`, read
-    /// on first use.
-    members: Mutex<Option<Vec<Member>>>,
 }
 
 impl State {
@@ -236,11 +239,6 @@ impl State {
 
     fn log(&self) -> MutexGuard<'_, Option<RunLog>> {
         self.run.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn members(&self) -> Vec<Member> {
-        let mut cached = self.members.lock().unwrap_or_else(|e| e.into_inner());
-        cached.get_or_insert_with(|| workspace_members(&self.options.cargo)).clone()
     }
 }
 
@@ -360,18 +358,24 @@ pub(crate) fn cargo_args_for(
     (args, notes)
 }
 
+/// Refuse a package that is not in the workspace. Cargo decides when the list
+/// is not known: `cargo metadata` failed, or a given `--manifest-path` moves
+/// the runs to another workspace.
+fn check_package(package: &str, given: &[String], members: &[Member]) -> Result<(), String> {
+    let known = !members.is_empty() && !given.iter().any(|a| a.starts_with("--manifest-path"));
+    if known && members.iter().all(|m| m.name != package) {
+        return Err(format!("the workspace has no package named `{package}`"));
+    }
+    Ok(())
+}
+
 /// Start serving in a background thread.
 pub fn start(options: Options) -> io::Result<Server> {
     let listener = TcpListener::bind(("127.0.0.1", options.port))?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
     let stop = Arc::new(AtomicBool::new(false));
-    let state = Arc::new(State {
-        options,
-        stop: stop.clone(),
-        run: Mutex::new(None),
-        members: Mutex::new(None),
-    });
+    let state = Arc::new(State { options, stop: stop.clone(), run: Mutex::new(None) });
     let thread = thread::spawn(move || {
         while !state.stop.load(Ordering::Relaxed) {
             match listener.accept() {
@@ -396,11 +400,12 @@ pub fn start(options: Options) -> io::Result<Server> {
 struct Request {
     method: String,
     path: String,
-    origin: Option<String>,
+    host_allowed: bool,
+    origin_allowed: bool,
     body: Vec<u8>,
 }
 
-fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> {
+fn read_request(reader: &mut BufReader<TcpStream>, port: u16) -> io::Result<Option<Request>> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
@@ -410,7 +415,9 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or("/").to_string();
     let mut content_length = 0usize;
-    let mut origin = None;
+    // None means the header was absent. A repeated header is always invalid.
+    let mut host_allowed = None;
+    let mut origin_allowed = None;
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
@@ -419,8 +426,13 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
         let lower = line.to_ascii_lowercase();
         if let Some(value) = lower.strip_prefix("content-length:") {
             content_length = value.trim().parse().unwrap_or(0);
+        } else if let Some(value) = lower.strip_prefix("host:") {
+            host_allowed = Some(host_allowed.is_none() && is_this_server(value.trim(), port));
         } else if let Some(value) = lower.strip_prefix("origin:") {
-            origin = Some(value.trim().to_string());
+            let authority = value.trim().strip_prefix("http://");
+            origin_allowed = Some(
+                origin_allowed.is_none() && authority.is_some_and(|a| is_this_server(a, port)),
+            );
         }
     }
     if content_length > 1 << 20 {
@@ -428,7 +440,13 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Option<Request>
     }
     let mut body = vec![0; content_length];
     reader.read_exact(&mut body)?;
-    Ok(Some(Request { method, path, origin, body }))
+    Ok(Some(Request {
+        method,
+        path,
+        host_allowed: host_allowed.unwrap_or(false),
+        origin_allowed: origin_allowed.unwrap_or(true),
+        body,
+    }))
 }
 
 fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) -> io::Result<()> {
@@ -444,7 +462,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8])
     };
     write!(
         stream,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
     stream.write_all(body)?;
@@ -455,24 +473,27 @@ fn respond_json(stream: &mut TcpStream, status: u16, value: Value) -> io::Result
     respond(stream, status, "application/json", value.to_string().as_bytes())
 }
 
-/// A browser sends `Origin` on every cross-site POST; only the page itself
-/// (same origin) and non-browser clients (no header) may change state.
-fn same_origin(request: &Request) -> bool {
-    match &request.origin {
-        None => true,
-        Some(origin) => {
-            origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
-        },
-    }
+/// Whether `authority`, from a `Host` or an `Origin`, is this server. Any
+/// other name is another site, even if it resolves to 127.0.0.1.
+fn is_this_server(authority: &str, port: u16) -> bool {
+    // Browsers leave out the default port.
+    let (host, given) = authority.rsplit_once(':').unwrap_or((authority, "80"));
+    matches!(host, "127.0.0.1" | "localhost") && given == port.to_string()
 }
 
 fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
+    let port = stream.local_addr()?.port();
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut stream = stream;
-    let Some(request) = read_request(&mut reader)? else {
+    let Some(request) = read_request(&mut reader, port)? else {
         return Ok(());
     };
-    if request.method == "POST" && !same_origin(&request) {
+    if !request.host_allowed {
+        let refusal =
+            format!("only http://127.0.0.1:{port}/ and http://localhost:{port}/ are served");
+        return respond(&mut stream, 403, "text/plain", refusal.as_bytes());
+    }
+    if request.method == "POST" && !request.origin_allowed {
         return respond(&mut stream, 403, "text/plain", b"cross-site requests are refused");
     }
     match (request.method.as_str(), request.path.as_str()) {
@@ -497,16 +518,15 @@ fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
         ("POST", path @ ("/api/run" | "/api/discover")) => {
             let started = if path == "/api/run" {
                 run_request(state, &request.body).and_then(|(name, spec)| {
-                    let package = spec.as_ref().and_then(|s| s.package.as_deref());
-                    let (extra, notes) =
-                        cargo_args_for(package, &state.options.cargo_args, &state.members());
-                    let args = run_args(spec.as_ref(), &extra)?;
+                    let members = workspace_members(&state.options.cargo);
+                    let (args, notes) =
+                        run_command(spec.as_ref(), &state.options.cargo_args, &members)?;
                     start_run(state, &name, args, notes, None)
                 })
             } else {
-                *state.members.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                let (extra, notes) =
-                    cargo_args_for(None, &state.options.cargo_args, &state.members());
+                let (given, _) = split_args(&state.options.cargo_args);
+                let members = workspace_members(&state.options.cargo);
+                let (extra, notes) = cargo_args_for(None, given, &members);
                 let mut args = vec!["test".to_string()];
                 args.extend(extra);
                 args.extend(["--no-run", "--message-format=json"].map(String::from));
@@ -592,35 +612,78 @@ fn run_request(state: &State, body: &[u8]) -> Result<(String, Option<RunSpec>), 
     Ok(("all tests".to_string(), None))
 }
 
-/// The cargo arguments for a spec (`None` runs every test).
-fn run_args(spec: Option<&RunSpec>, extra: &[String]) -> Result<Vec<String>, String> {
+/// The cargo arguments `POST /api/run` starts for a spec, with `cargo_args`
+/// (`--cargo-args`) and the workspace's `members`, and the notes on features
+/// it dropped; or why it is refused.
+fn run_command(
+    spec: Option<&RunSpec>,
+    cargo_args: &[String],
+    members: &[Member],
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let (given, forwarded) = split_args(cargo_args);
+    let package = spec.and_then(|s| s.package.as_deref());
+    let (extra, notes) = cargo_args_for(package, given, members);
+    let args = run_args(spec, &extra, forwarded)?;
+    if let Some(package) = package {
+        check_package(package, given, members)?;
+    }
+    Ok((args, notes))
+}
+
+/// Split at the end of options for Cargo or the test harness.
+fn split_args(args: &[String]) -> (&[String], &[String]) {
+    match args.iter().position(|arg| arg == "--") {
+        Some(i) => (&args[..i], &args[i + 1..]),
+        None => (args, &[]),
+    }
+}
+
+/// The cargo arguments for a spec (`None` runs every test). Its values come
+/// from a request or a report file: they are passed where neither cargo nor
+/// the test harness reads flags, and one that looks like a flag is refused.
+fn run_args(
+    spec: Option<&RunSpec>,
+    extra: &[String],
+    forwarded: &[String],
+) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = match spec {
         None => ["test", "--tests"].map(String::from).into(),
         Some(spec) => {
-            let package = spec
-                .package
-                .as_deref()
-                .filter(|p| !p.is_empty())
-                .ok_or("the report does not say which package ran it")?;
+            for (what, value) in
+                [("package", &spec.package), ("target", &spec.target), ("test", &spec.test)]
+            {
+                if let Some(value) = value
+                    && (value.is_empty() || value.starts_with('-'))
+                {
+                    return Err(format!("`{value}` is not the name of a {what}"));
+                }
+            }
+            let package =
+                spec.package.as_deref().ok_or("the report does not say which package ran it")?;
+            let package = format!("--package={package}");
             if spec.kind == "example" {
-                let target = spec
-                    .target
-                    .as_deref()
-                    .filter(|t| !t.is_empty())
-                    .ok_or("the report does not name the example")?;
-                ["run", "-p", package, "--example", target].map(String::from).into()
+                let target =
+                    spec.target.as_deref().ok_or("the report does not name the example")?;
+                vec!["run".to_string(), package, format!("--example={target}")]
             } else {
-                ["test", "-p", package, "--tests"].map(String::from).into()
+                vec!["test".to_string(), package, "--tests".to_string()]
             }
         },
     };
     args.extend_from_slice(extra);
-    if let Some(test) = spec
-        .filter(|s| s.kind != "example")
-        .and_then(|s| s.test.as_deref())
-        .filter(|t| !t.is_empty())
-    {
-        args.extend(["--", test, "--exact"].map(String::from));
+    if let Some(test) = spec.filter(|s| s.kind != "example").and_then(|s| s.test.as_deref()) {
+        let (options, filters) = split_args(forwarded);
+        args.push("--".into());
+        args.extend_from_slice(options);
+        if !options.iter().any(|arg| arg == "--exact") {
+            args.push("--exact".into());
+        }
+        args.push("--".into());
+        args.extend_from_slice(filters);
+        args.push(test.to_string());
+    } else if !forwarded.is_empty() {
+        args.push("--".into());
+        args.extend_from_slice(forwarded);
     }
     Ok(args)
 }
@@ -1089,14 +1152,52 @@ const INDEX: &str = include_str!("serve.html");
 mod tests {
     use super::*;
 
-    fn request(addr: SocketAddr, raw: &str) -> (u16, String) {
+    /// Supply the server's address if an HTTP/1.1 fixture omits `Host`.
+    fn reply(addr: SocketAddr, raw: &str) -> (String, String) {
+        let raw = if raw.to_ascii_lowercase().contains("\r\nhost:") {
+            raw.to_string()
+        } else {
+            raw.replacen(" HTTP/1.1\r\n", &format!(" HTTP/1.1\r\nHost: {addr}\r\n"), 1)
+        };
+        exchange(addr, &raw)
+    }
+
+    /// Send `raw` as it is; the reply's headers and body.
+    fn exchange(addr: SocketAddr, raw: &str) -> (String, String) {
+        receive(send(addr, raw), raw)
+    }
+
+    fn send(addr: SocketAddr, raw: &str) -> TcpStream {
         let mut stream = TcpStream::connect(addr).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         stream.write_all(raw.as_bytes()).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        let status = response.split_whitespace().nth(1).unwrap().parse().unwrap();
-        let body = response.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+        stream
+    }
+
+    /// The reply to `raw` on `stream`: its headers and body.
+    fn receive(stream: TcpStream, raw: &str) -> (String, String) {
+        // A complete reply ends after Content-Length bytes, even if the socket
+        // closes with a reset instead of EOF.
+        let mut reader = BufReader::new(stream);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            let n = reader.read_line(&mut headers).unwrap_or_else(|e| panic!("{raw:?}: {e}"));
+            assert_ne!(n, 0, "incomplete headers for {raw:?}");
+        }
+        let length = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .expect("expected a finite response")
+            .parse()
+            .unwrap();
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap_or_else(|e| panic!("body for {raw:?}: {e}"));
+        (headers, String::from_utf8(body).unwrap())
+    }
+
+    fn request(addr: SocketAddr, raw: &str) -> (u16, String) {
+        let (headers, body) = reply(addr, raw);
+        let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, body)
     }
 
@@ -1155,7 +1256,7 @@ mod tests {
         let server = start(Options { dir: dir.clone(), port: 0, ..Options::default() }).unwrap();
         let addr = server.addr();
 
-        let (status, body) = request(addr, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        let (status, body) = request(addr, "GET / HTTP/1.1\r\n\r\n");
         assert_eq!(status, 200);
         assert!(body.contains("/api/state"), "{body}");
 
@@ -1201,7 +1302,7 @@ mod tests {
         // Events: connect, change a page, expect a `pages` event.
         let mut stream = TcpStream::connect(addr).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        stream.write_all(b"GET /api/events HTTP/1.1\r\n\r\n").unwrap();
+        write!(stream, "GET /api/events HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
@@ -1226,6 +1327,187 @@ mod tests {
     }
 
     #[test]
+    fn only_the_default_http_port_can_be_omitted() {
+        for host in ["127.0.0.1", "localhost"] {
+            assert!(is_this_server(host, 80));
+            assert!(!is_this_server(host, 7878));
+        }
+    }
+
+    #[test]
+    fn only_requests_for_its_own_address_are_answered() {
+        let dir = temp_dir("host");
+        fs::write(dir.join("coverage/demo.html"), "<html>demo page</html>").unwrap();
+        let server = start(Options { dir: dir.clone(), port: 0, ..Options::default() }).unwrap();
+        let addr = server.addr();
+        let (port, other_port) = (addr.port(), addr.port() ^ 1);
+        let status = |method: &str, path: &str, headers: &str| {
+            request(addr, &format!("{method} {path} HTTP/1.1\r\n{headers}\r\n")).0
+        };
+
+        for host in [format!("127.0.0.1:{port}"), format!("LocalHost:{port}")] {
+            assert_eq!(status("GET", "/", &format!("host: {host}\r\n")), 200, "{host}");
+        }
+        for host in [
+            format!("127.0.0.1.other.example:{port}"),
+            format!("127.0.0.1:{other_port}"),
+            "localhost".to_string(),
+            String::new(),
+        ] {
+            assert_eq!(status("GET", "/", &format!("Host: {host}\r\n")), 403, "{host}");
+        }
+        assert_eq!(request(addr, "GET / HTTP/1.0\r\n\r\n").0, 403, "no host");
+        let hosts = format!("Host: localhost:{port}\r\nhost: {addr}\r\n");
+        assert_eq!(status("GET", "/", &hosts), 403, "duplicate Host");
+
+        let foreign = format!("Host: other.example:{port}\r\n");
+        for (method, path) in [
+            ("GET", "/"),
+            ("GET", "/api/state"),
+            ("GET", "/api/run"),
+            ("GET", "/api/events"),
+            ("GET", "/grid/demo.html"),
+            ("GET", "/nowhere"),
+            ("POST", "/api/targets/clear"),
+            ("DELETE", "/"),
+        ] {
+            assert_eq!(status(method, path, &foreign), 403, "{method} {path}");
+        }
+
+        for (origin, expected) in [
+            (format!("http://127.0.0.1:{port}"), 200),
+            (format!("http://localhost:{port}"), 200),
+            (format!("http://localhost:{other_port}"), 403),
+            (format!("http://localhost:{port}.other.example"), 403),
+            (format!("https://localhost:{port}"), 403),
+            ("http://localhost".to_string(), 403),
+            ("null".to_string(), 403),
+        ] {
+            let status = status("POST", "/api/targets/clear", &format!("Origin: {origin}\r\n"));
+            assert_eq!(status, expected, "{origin}");
+        }
+        let origins = format!("Origin: http://localhost:{port}\r\norigin: http://{addr}\r\n");
+        assert_eq!(status("POST", "/api/targets/clear", &origins), 403, "duplicate Origin");
+        let (headers, _) = reply(addr, "GET / HTTP/1.1\r\n\r\n");
+        assert!(headers.contains("\r\nX-Frame-Options: DENY\r\n"), "{headers}");
+        server.stop();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// One authority for a `Host` or an `Origin`: this server's, or one that
+    /// differs from it in one way. And whether it is this server's.
+    fn draw_authority(g: &mut ephyra::Source, port: u16) -> (String, bool) {
+        let ours = *g.pick(&["127.0.0.1", "localhost", "LocalHost"]);
+        let other = *g.pick(&[
+            "127.0.0.2",
+            "0.0.0.0",
+            "[::1]",
+            "127.0.0.1.other.example",
+            "localhost.other.example",
+            "other.example",
+            "",
+        ]);
+        match g.int(0u8..7) {
+            0 => (format!("{ours}:{}", port ^ 1), false),
+            1 => (ours.to_string(), false),
+            2 => (format!("{ours}:{port}.other.example"), false),
+            3 => (format!("{other}:{port}"), false),
+            _ => (format!("{ours}:{port}"), true),
+        }
+    }
+
+    /// A request for `port` with drawn `Host` and `Origin` headers; whether it
+    /// is for this server, and the status it gets if it is.
+    fn draw_request(g: &mut ephyra::Source, port: u16) -> (String, bool, &'static str, u16) {
+        // A request whatever its headers, and its status when it is answered.
+        let requests = [
+            (2, ("GET", "/", "", 200)),
+            (1, ("GET", "/api/state", "", 200)),
+            (1, ("GET", "/api/run", "", 200)),
+            (1, ("GET", "/grid/demo.html", "", 200)),
+            (1, ("GET", "/nowhere", "", 404)),
+            (4, ("POST", "/api/targets/clear", "", 200)),
+            (4, ("POST", "/api/targets", "not a target", 400)),
+            (1, ("DELETE", "/", "", 405)),
+        ];
+        let &(method, path, body, status) = g.weighted(&requests);
+        let mut lines = vec![format!("Content-Length: {}\r\n", body.len())];
+        let mut hosts = Vec::new();
+        for _ in 0..*g.weighted(&[(1, 0), (8, 1), (2, 2)]) {
+            let (authority, ours) = if g.bool() {
+                (format!("{}:{port}", g.pick(&["127.0.0.1", "localhost"])), true)
+            } else {
+                draw_authority(g, port)
+            };
+            let name = g.pick(&["Host", "host", "HOST"]);
+            let space = g.pick(&[" ", "", "  "]);
+            lines.push(format!("{name}:{space}{authority}\r\n"));
+            hosts.push(ours);
+        }
+        let mut origins = Vec::new();
+        for _ in 0..*g.weighted(&[(2, 0), (5, 1), (1, 2)]) {
+            let (authority, ours) = draw_authority(g, port);
+            let origin = match g.int(0u8..10) {
+                0 => "null".to_string(),
+                1 => format!("https://{authority}"),
+                2 => format!("ws://{authority}"),
+                3 => authority.clone(),
+                _ => format!("http://{authority}"),
+            };
+            let name = g.pick(&["Origin", "origin", "ORIGIN"]);
+            lines.push(format!("{name}: {origin}\r\n"));
+            origins.push(ours && origin.starts_with("http://"));
+        }
+        // in any order
+        for i in (1..lines.len()).rev() {
+            lines.swap(i, g.int(0..=i));
+        }
+        let raw = format!("{method} {path} HTTP/1.1\r\n{}\r\n{body}", lines.concat());
+        let for_this_server =
+            hosts == [true] && (method != "POST" || origins.is_empty() || origins == [true]);
+        (raw, for_this_server, path, status)
+    }
+
+    /// Whatever headers a request carries, `ephyra visualize` answers it only
+    /// if it is for this server: one `Host` that is `127.0.0.1` or `localhost`,
+    /// in any case, with the server's port; and on a POST, no `Origin` or one
+    /// that is `http://` and the same. Anything else is refused with 403
+    /// before it is served or acted on. No answer may be framed.
+    #[test]
+    fn only_this_server_is_answered() {
+        let dir = temp_dir("answered");
+        fs::write(dir.join("coverage/demo.html"), "<html>demo page</html>").unwrap();
+        let targets = dir.join("targets.jsonl");
+        let target = "{\"file\":\"a.rs\",\"begin_line\":1,\"end_line\":1}\n";
+        let server = start(Options { dir: dir.clone(), port: 0, ..Options::default() }).unwrap();
+        let addr = server.addr();
+        let mut g = ephyra::Source::new(85, 0);
+        // Requests go in batches, all sent before any is read: the server
+        // accepts them together.
+        for batch in 0..50 {
+            fs::write(&targets, target).unwrap();
+            let requests: Vec<_> = (0..20).map(|_| draw_request(&mut g, addr.port())).collect();
+            let streams: Vec<_> = requests.iter().map(|(raw, ..)| send(addr, raw)).collect();
+            let mut clears = false;
+            for ((raw, for_this_server, path, status), stream) in requests.iter().zip(streams) {
+                let expected = if *for_this_server { *status } else { 403 };
+                let (headers, reply) = receive(stream, raw);
+                let got: u16 = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
+                assert_eq!(got, expected, "batch {batch}: {raw:?} was answered {reply:?}");
+                assert!(
+                    headers.contains("\r\nX-Frame-Options: DENY\r\n"),
+                    "batch {batch}: {raw:?} can be framed: {headers}"
+                );
+                clears |= *for_this_server && *path == "/api/targets/clear";
+            }
+            let cleared = fs::read_to_string(&targets).unwrap().is_empty();
+            assert_eq!(cleared, clears, "batch {batch}: the targets were cleared by {requests:?}");
+        }
+        server.stop();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn targets_are_validated() {
         assert!(parse_target(b"{\"file\":\"a.rs\",\"begin_line\":1,\"end_line\":1}").is_ok());
         assert!(parse_target(b"{\"file\":\"a.rs\",\"begin_line\":0,\"end_line\":1}").is_err());
@@ -1243,17 +1525,17 @@ mod tests {
             test: Some("planted::bst".into()),
         };
         assert_eq!(
-            run_args(Some(&spec), &extra).unwrap(),
+            run_args(Some(&spec), &extra, &[]).unwrap(),
             [
                 "test",
-                "-p",
-                "ephyra",
+                "--package=ephyra",
                 "--tests",
                 "--features",
                 "coverage",
                 "--",
-                "planted::bst",
-                "--exact"
+                "--exact",
+                "--",
+                "planted::bst"
             ]
         );
         let example = RunSpec {
@@ -1263,13 +1545,353 @@ mod tests {
             test: None,
         };
         assert_eq!(
-            run_args(Some(&example), &[]).unwrap(),
-            ["run", "-p", "ephyra", "--example", "bst"]
+            run_args(Some(&example), &[], &[]).unwrap(),
+            ["run", "--package=ephyra", "--example=bst"]
         );
-        assert_eq!(run_args(None, &extra).unwrap(), ["test", "--tests", "--features", "coverage"]);
-        assert!(run_args(Some(&RunSpec { package: None, ..spec }), &[]).is_err());
+        assert_eq!(
+            run_args(None, &extra, &[]).unwrap(),
+            ["test", "--tests", "--features", "coverage"]
+        );
+        assert!(run_args(Some(&RunSpec { package: None, ..spec }), &[], &[]).is_err());
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(shell_quote("plain"), "plain");
+    }
+
+    #[test]
+    fn run_values_are_names_and_never_flags() {
+        let this = "serve::tests::run_values_are_names_and_never_flags";
+        let spec = RunSpec {
+            package: Some("ephyra".into()),
+            kind: "example".into(),
+            target: Some("bst".into()),
+            test: Some(this.into()),
+        };
+        for value in ["--logfile=log", "-p", "-", ""] {
+            let value = || Some(value.to_string());
+            for (what, spec) in [
+                ("package", RunSpec { package: value(), ..spec.clone() }),
+                ("target", RunSpec { target: value(), ..spec.clone() }),
+                ("test", RunSpec { test: value(), ..spec.clone() }),
+            ] {
+                for kind in ["test", "example"] {
+                    let error =
+                        run_args(Some(&RunSpec { kind: kind.into(), ..spec.clone() }), &[], &[])
+                            .unwrap_err();
+                    assert!(error.ends_with(&format!("is not the name of a {what}")), "{error}");
+                }
+            }
+        }
+
+        // A partial name must match nothing, even with harness options.
+        let list = |test: &str, forwarded: &[String]| {
+            let spec = RunSpec { kind: "test".into(), test: Some(test.into()), ..spec.clone() };
+            let args = run_args(Some(&spec), &[], forwarded).unwrap();
+            let (_, harness_args) = split_args(&args);
+            let listed = Command::new(std::env::current_exe().unwrap())
+                .args(["--list", "--format", "terse"])
+                .args(harness_args)
+                .output()
+                .unwrap();
+            assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+            parse_test_list(&String::from_utf8_lossy(&listed.stdout))
+        };
+        assert_eq!(list(this, &[]), [this]);
+        assert_eq!(list(this, &["--exact".into(), "--".into()]), [this]);
+        assert!(list("serve::tests::run", &["--nocapture".into()]).is_empty());
+    }
+
+    #[test]
+    fn runs_are_of_workspace_packages() {
+        let members = workspace_members(Path::new(env!("CARGO")));
+        assert_eq!(check_package("ephyra-cli", &[], &members), Ok(()));
+        for package in ["*", "ephyra-c?i", "ephyra-cli@0.0.1", "other"] {
+            assert!(check_package(package, &[], &members).is_err(), "{package}");
+        }
+        // Without the list of the workspace the runs are in, cargo decides.
+        assert_eq!(check_package("other", &[], &[]), Ok(()));
+        let elsewhere = ["--manifest-path", "other/Cargo.toml"].map(String::from);
+        assert_eq!(check_package("other", &elsewhere, &members), Ok(()));
+    }
+
+    /// What cargo, then the test harness, read in a command line: a model of
+    /// their command lines from `cargo help test`, `cargo help run` and a test
+    /// binary's `--help`, written apart from `run_args`.
+    #[derive(Debug, Default)]
+    struct Reading {
+        command: String,
+        packages: Vec<String>,
+        examples: Vec<String>,
+        features: std::collections::BTreeSet<String>,
+        /// Every other cargo option, with its value.
+        options: Vec<String>,
+        /// The harness's options, or under `cargo run` the example's arguments.
+        harness: Vec<String>,
+        /// The names the harness selects tests by.
+        filters: Vec<String>,
+    }
+
+    fn read_command(args: &[String]) -> Reading {
+        const CARGO_VALUES: &[&str] = &[
+            "--package",
+            "-p",
+            "--example",
+            "--features",
+            "-F",
+            "--manifest-path",
+            "--target-dir",
+            "--profile",
+            "--target",
+            "--test",
+            "--bin",
+            "--bench",
+            "--jobs",
+            "-j",
+            "--color",
+            "--message-format",
+            "--config",
+            "-Z",
+        ];
+        const HARNESS_VALUES: &[&str] =
+            &["--logfile", "--test-threads", "--format", "--skip", "--color", "-Z"];
+        let mut reading = Reading::default();
+        let mut it = args.iter().cloned();
+        reading.command = it.next().unwrap_or_default();
+        while let Some(arg) = it.next() {
+            if arg == "--" {
+                break;
+            }
+            if !arg.starts_with('-') || arg == "-" {
+                // `cargo test [TESTNAME]`, `cargo run [ARGS]`
+                match reading.command.as_str() {
+                    "run" => reading.harness.push(arg),
+                    _ => reading.filters.push(arg),
+                }
+                continue;
+            }
+            let short = arg.get(..2).filter(|s| !arg.starts_with("--") && CARGO_VALUES.contains(s));
+            let (name, value) = match (arg.split_once('='), short) {
+                (Some((name, value)), _) if name.starts_with("--") => {
+                    (name.to_string(), Some(value.to_string()))
+                },
+                (_, Some(short)) if arg.len() > 2 => {
+                    (short.to_string(), Some(arg[2..].to_string()))
+                },
+                _ => (arg.clone(), None),
+            };
+            let value = match value {
+                None if CARGO_VALUES.contains(&name.as_str()) => it.next(),
+                value => value,
+            };
+            match (name.as_str(), value) {
+                ("--package" | "-p", Some(value)) => reading.packages.push(value),
+                ("--example", Some(value)) => reading.examples.push(value),
+                ("--features" | "-F", Some(value)) => {
+                    reading
+                        .features
+                        .extend(value.split([',', ' ']).filter(|f| !f.is_empty()).map(String::from))
+                },
+                (name, Some(value)) => reading.options.push(format!("{name}={value}")),
+                (name, None) => reading.options.push(name.to_string()),
+            }
+        }
+        if reading.command == "run" {
+            reading.harness.extend(it);
+            return reading;
+        }
+        while let Some(arg) = it.next() {
+            if arg == "--" {
+                reading.filters.extend(it.by_ref());
+                break;
+            }
+            if arg.starts_with('-') && arg != "-" {
+                let takes_value = HARNESS_VALUES.contains(&arg.as_str());
+                reading.harness.push(arg);
+                if takes_value && let Some(value) = it.next() {
+                    reading.harness.push(value);
+                }
+            } else {
+                reading.filters.push(arg);
+            }
+        }
+        reading
+    }
+
+    /// A name a request or a report may give: a package's, a target's.
+    const NAMES: &[&str] = &[
+        "ephyra",
+        "ephyra-cli",
+        "demo",
+        "other",
+        "*",
+        "ephyra-c?i",
+        "ephyra@0.0.1",
+        "a=b",
+        "two words",
+        "",
+        "-",
+        "-p",
+        "-pdemo",
+        "--all",
+        "--workspace",
+        "--ignored",
+        "--logfile=log",
+        "--exact",
+        "--",
+    ];
+
+    fn draw_name(g: &mut ephyra::Source) -> Option<String> {
+        match g.int(0u8..8) {
+            0 => None,
+            1 => Some(g.pick(NAMES).to_string()),
+            _ => Some(g.pick(&["ephyra", "ephyra-cli", "demo"]).to_string()),
+        }
+    }
+
+    /// A test's name: one of `tests`, the start of one, or any name.
+    fn draw_test(g: &mut ephyra::Source, tests: &[String]) -> Option<String> {
+        match g.int(0u8..8) {
+            0 | 1 => None,
+            2..=4 => Some(g.pick(tests).clone()),
+            5 => {
+                let test = g.pick(tests);
+                Some(test[..g.int(1..test.len())].to_string())
+            },
+            _ => draw_name(g),
+        }
+    }
+
+    /// Whatever a request or a report names, `ephyra visualize` runs the
+    /// user's command with those names in it as names, or refuses. Read as
+    /// cargo and the test harness read it, the command selects the named
+    /// package, and the named example, or of the tests exactly the one named;
+    /// its options are `--cargo-args`'s and the server's own. It refuses a
+    /// value it cannot pass so (empty or like a flag), and a package the
+    /// workspace does not have, when cargo metadata says what it has.
+    #[test]
+    fn a_run_runs_only_what_it_names() {
+        let this = std::env::current_exe().unwrap();
+        let tests = list_tests(&this).unwrap();
+        assert!(tests.len() > 1, "{tests:?}");
+        let mut g = ephyra::Source::new(84, 0);
+        for case in 0..300 {
+            let mut members = Vec::new();
+            for name in ["ephyra", "ephyra-cli", "demo"] {
+                if g.int(0u8..4) != 0 {
+                    let features = if g.bool() { vec!["coverage".into()] } else { vec![] };
+                    members.push(Member { name: name.into(), features, ..Member::default() });
+                }
+            }
+            let mut cargo_args: Vec<String> = match g.int(0u8..4) {
+                0 => vec![],
+                1 => vec!["--features".into(), "coverage".into()],
+                2 => vec!["--features=coverage".into()],
+                _ => vec!["-F".into(), "coverage".into()],
+            };
+            if g.bool() {
+                cargo_args.push("--release".into());
+            }
+            if g.int(0u8..8) == 0 {
+                cargo_args.extend(["--manifest-path", "elsewhere/Cargo.toml"].map(String::from));
+            }
+            let harness: Vec<String> =
+                ["--nocapture", "--exact", "--test-threads=1", "--show-output"]
+                    .into_iter()
+                    .filter(|_| g.int(0u8..3) == 0)
+                    .map(String::from)
+                    .collect();
+            if !harness.is_empty() || g.int(0u8..4) == 0 {
+                cargo_args.push("--".into());
+                cargo_args.extend(harness.iter().cloned());
+                if g.int(0u8..4) == 0 {
+                    cargo_args.push("--".into());
+                }
+            }
+            let spec = (g.int(0u8..6) != 0).then(|| {
+                RunSpec {
+                    package: draw_name(&mut g),
+                    kind: g.pick(&["test", "example", "bench"]).to_string(),
+                    target: draw_name(&mut g),
+                    test: draw_test(&mut g, &tests),
+                }
+            });
+
+            let (given, forwarded) = split_args(&cargo_args);
+            let flag_like = |v: &Option<String>| {
+                v.as_deref().is_some_and(|v| v.is_empty() || v.starts_with('-'))
+            };
+            let known = !members.is_empty() && !given.iter().any(|a| a == "--manifest-path");
+            let refused = spec.as_ref().is_some_and(|s| {
+                [&s.package, &s.target, &s.test].into_iter().any(flag_like)
+                    || s.package.is_none()
+                    || (s.kind == "example" && s.target.is_none())
+                    || (known && members.iter().all(|m| Some(&m.name) != s.package.as_ref()))
+            });
+            let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
+            let context =
+                format!("case {case}: {spec:?}, --cargo-args {cargo_args:?}, members {names:?}");
+            let args = match run_command(spec.as_ref(), &cargo_args, &members) {
+                Err(error) => {
+                    assert!(refused, "{context}: refused: {error}");
+                    continue;
+                },
+                Ok((args, _)) => {
+                    assert!(!refused, "{context}: ran {args:?}");
+                    args
+                },
+            };
+
+            let read = read_command(&args);
+            let context = format!("{context}: ran {args:?}, read as {read:?}");
+            let user = read_command(&[&["test".to_string()], given].concat());
+            let kind = spec.as_ref().map_or("test", |s| s.kind.as_str());
+            let mut options = user.options.clone();
+            if kind != "example" {
+                options.push("--tests".into());
+            }
+            let sorted = |mut v: Vec<String>| {
+                v.sort();
+                v
+            };
+            assert_eq!(sorted(read.options.clone()), sorted(options), "{context}");
+            assert!(read.features.is_subset(&user.features), "{context}");
+            let package: Vec<String> = spec.iter().filter_map(|s| s.package.clone()).collect();
+            assert_eq!(read.packages, package, "{context}");
+            if kind == "example" {
+                let example: Vec<String> = spec.iter().filter_map(|s| s.target.clone()).collect();
+                assert_eq!(read.command, "run", "{context}");
+                assert_eq!(read.examples, example, "{context}");
+                assert_eq!(read.harness, forwarded, "{context}: the example's arguments");
+                assert!(read.filters.is_empty(), "{context}");
+                continue;
+            }
+            assert_eq!(read.command, "test", "{context}");
+            assert!(read.examples.is_empty(), "{context}");
+            let not_exact = |v: &[String]| -> Vec<String> {
+                v.iter().filter(|a| *a != "--exact").cloned().collect()
+            };
+            assert_eq!(not_exact(&read.harness), not_exact(split_args(forwarded).0), "{context}");
+            let Some(test) = spec.and_then(|s| s.test) else {
+                assert!(read.filters.is_empty(), "{context}");
+                continue;
+            };
+            assert!(read.harness.iter().any(|a| a == "--exact"), "{context}");
+            assert_eq!(read.filters, std::slice::from_ref(&test), "{context}");
+
+            // And the harness itself selects that test, and no other.
+            let listed = Command::new(&this)
+                .args(["--list", "--format", "terse"])
+                .args(split_args(&args).1)
+                .output()
+                .unwrap();
+            assert!(
+                listed.status.success(),
+                "{context}: {}",
+                String::from_utf8_lossy(&listed.stderr)
+            );
+            let listed = parse_test_list(&String::from_utf8_lossy(&listed.stdout));
+            let expected: Vec<&String> = tests.iter().filter(|t| **t == test).collect();
+            assert_eq!(listed.iter().collect::<Vec<_>>(), expected, "{context}: the harness ran");
+        }
     }
 
     #[test]
@@ -1368,20 +1990,34 @@ mod tests {
         let fake = dir.join("fake-cargo.sh");
         fs::write(
             &fake,
-            "#!/bin/sh\necho \"args: $@\"\necho \"html: $EPHYRA_COVERAGE_HTML\"\necho \"flags: $RUSTFLAGS\" >&2\nsleep 0.3\nexit 3\n",
+            "#!/bin/sh\n[ \"$1\" = metadata ] && exec cat \"${0%/*}/metadata.json\"\necho \"args: $@\"\necho \"html: $EPHYRA_COVERAGE_HTML\"\necho \"flags: $RUSTFLAGS\" >&2\nsleep 1\nexit 3\n",
         )
         .unwrap();
         fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let set_packages = |names: &[&str]| {
+            let package = |name| {
+                json!({
+                    "name": name,
+                    "features": { "coverage": [] },
+                    "manifest_path": "/w/Cargo.toml",
+                    "targets": [],
+                })
+            };
+            let packages: Vec<Value> = names.iter().map(package).collect();
+            let metadata = json!({ "packages": packages });
+            fs::write(dir.join("metadata.json"), metadata.to_string()).unwrap();
+        };
+        set_packages(&["ephyra"]);
         fs::write(
             dir.join("reports.jsonl"),
-            "{\"name\":\"planted::bst\",\"status\":\"Passed\",\"run\":{\"package\":\"ephyra\",\"kind\":\"test\",\"target\":\"reports\",\"test\":\"planted::bst\"}}\n{\"name\":\"old\",\"status\":\"Passed\"}\n",
+            "{\"name\":\"planted::bst\",\"status\":\"Passed\",\"run\":{\"package\":\"ephyra\",\"kind\":\"test\",\"target\":\"reports\",\"test\":\"planted::bst\"}}\n{\"name\":\"old\",\"status\":\"Passed\"}\n{\"name\":\"flag\",\"run\":{\"package\":\"ephyra\",\"kind\":\"test\",\"test\":\"--ignored\"}}\n",
         )
         .unwrap();
         let options = Options {
             dir: dir.clone(),
             port: 0,
             cargo: fake.clone(),
-            cargo_args: vec!["--features".into(), "coverage".into()],
+            cargo_args: ["--features", "coverage", "--", "--nocapture"].map(String::from).into(),
             ..Options::default()
         };
         let server = start(options).unwrap();
@@ -1389,6 +2025,14 @@ mod tests {
 
         assert_eq!(post(addr, "/api/run", "{\"name\":\"old\"}", "").0, 400, "no run spec");
         assert_eq!(post(addr, "/api/run", "{\"name\":\"nope\"}", "").0, 400);
+        for (request, error) in [
+            ("{\"name\":\"flag\"}", "`--ignored` is not the name of a test"),
+            ("{\"kind\":\"test\",\"package\":\"--all\"}", "`--all` is not the name of a package"),
+            ("{\"kind\":\"test\",\"package\":\"*\"}", "the workspace has no package named `*`"),
+        ] {
+            let refused = post(addr, "/api/run", request, "");
+            assert_eq!(refused, (400, json!({ "error": error }).to_string()));
+        }
         let (status, body) = post(addr, "/api/run", "{\"name\":\"planted::bst\"}", "");
         assert_eq!((status, body.as_str()), (202, "{\"id\":1}"));
         assert_eq!(post(addr, "/api/run", "{}", "").0, 409, "one run at a time");
@@ -1400,7 +2044,7 @@ mod tests {
             log["lines"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(
             lines.contains(
-                &"args: test -p ephyra --tests --features coverage -- planted::bst --exact"
+                &"args: test --package=ephyra --tests --features coverage -- --nocapture --exact -- planted::bst"
             ),
             "{lines:?}"
         );
@@ -1411,9 +2055,10 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("instrument-coverage")), "{lines:?}");
         assert_eq!(lines.last().copied(), Some("finished: exit code 3"));
 
-        // Everything, and an explicit spec.
+        // Everything, and an explicit spec, of a package that is new by then.
         assert_eq!(post(addr, "/api/run", "", "").0, 202);
         assert_eq!(wait_idle(addr)["name"], "all tests");
+        set_packages(&["ephyra", "p"]);
         let (status, _) = post(
             addr,
             "/api/run",
@@ -1421,6 +2066,11 @@ mod tests {
             "",
         );
         assert_eq!(status, 202);
+        let command = wait_idle(addr)["command"].to_string();
+        assert!(
+            command.contains(" run --package=p --example=ex --features coverage -- --nocapture"),
+            "{command}"
+        );
         server.stop();
         thread::sleep(Duration::from_millis(500));
         let _ = fs::remove_dir_all(&dir);

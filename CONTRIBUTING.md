@@ -64,7 +64,11 @@ A bug fix comes with two tests and a record:
    nothing calls missing from the report); and
    [`crates/ephyra-cli/src/index.rs`](crates/ephyra-cli/src/index.rs), "check finds every
    spelling of the attributes", catches four (#125, and `extern crate`, relative paths and
-   globs it missed). Extend an existing
+   globs it missed); and
+   [`crates/ephyra-cli/src/serve.rs`](crates/ephyra-cli/src/serve.rs), "a run runs only
+   what it names" and "only this server is answered", catch seven `ephyra visualize` bugs
+   (names passed as flags, a harness option that widened the test filter, packages outside
+   the workspace, any host, any local port, repeated headers, and framing). Extend an existing
    property when the bug is in its class, rather than adding a new one.
 2. **A narrow regression test** for the reported case, next to the code. It is fast and
    pins the exact input.
