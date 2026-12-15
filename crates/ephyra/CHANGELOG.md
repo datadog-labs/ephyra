@@ -61,6 +61,20 @@ All notable changes to `ephyra` are documented here. The format follows
   of the same. It used to answer any host name, so a DNS-rebinding page could
   read reports, run logs and source, and it took POSTs from any local port.
   Its pages cannot be framed. By Bruno Volpato (#85).
+- `ephyra check` checks every library, whatever its first crate type
+  (`cdylib`, `staticlib`, `dylib`, `proc-macro`), and runs test binaries with
+  the library search path cargo uses; a library listed as `cdylib` first was
+  skipped and the command passed. By Bruno Volpato (#86).
+- `ephyra check` passes only cargo arguments to its build, and `ephyra
+  visualize` reruns keep `--exact` when `--skip --exact` or `--logfile` take
+  a value that looks like an option. By Bruno Volpato (#87).
+- `ephyra test`, `check` and `visualize` replay the failures `cargo test`
+  saved: they no longer move the regressions directory into their artifact
+  directory, where a known failure was not replayed. By Bruno Volpato (#88).
+- `ephyra test`, `check` and `visualize` add `-C instrument-coverage` to the
+  rustc flags cargo would use (`build.rustflags`, `--config`, `RUSTFLAGS` or
+  `CARGO_ENCODED_RUSTFLAGS`), instead of replacing configured flags and
+  skipping the tests behind them, or losing coverage. By Bruno Volpato (#89).
 - `#[ephyra::test]` and `#[ephyra::generator]` emit `#[::core::prelude::v1::test]`
   rather than `#[test]`, which resolved through the caller's imports: under
   `use ephyra::*;` or `use ephyra::test;`, every property failed to compile
@@ -234,6 +248,10 @@ All notable changes to `ephyra` are documented here. The format follows
   read as that package and example or exactly that test, with no option the
   user did not give; and whatever its `Host` and `Origin` headers, a request
   is answered exactly when it is for this server.
+- `ephyra-cli`, `tests/agrees_with_cargo.rs`: over every pair of package and
+  run settings, `ephyra test` starts the tests `cargo test` starts, with the same results,
+  and builds with cargo's rustc flags plus instrumentation; `ephyra check`
+  checks the library's generator whatever its crate types.
 - `tests/report_contract.rs`: one property, what a report says is true: a
   failing report's message is what the property does on the counterexample,
   which fails the way the found input did; its replay point and seed reproduce

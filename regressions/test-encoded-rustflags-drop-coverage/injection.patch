@@ -1,0 +1,13 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index 5bacfc7..21c5ffe 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -756,7 +756,7 @@ fn instrumented_rustflags(
+         let given = options.environment.iter().rev().find(|(given, _)| given == name);
+         given.map(|(_, value)| value.clone()).or_else(|| std::env::var(name).ok())
+     };
+-    let encoded = exported("CARGO_ENCODED_RUSTFLAGS");
++    let encoded: Option<String> = None;
+     let flags = match (&encoded, exported("RUSTFLAGS")) {
+         (Some(flags), _) => Some(decoded(flags)),
+         (None, Some(flags)) => {

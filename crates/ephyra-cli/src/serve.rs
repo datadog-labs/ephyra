@@ -1987,11 +1987,12 @@ mod tests {
                 break;
             }
             if arg.starts_with('-') && arg != "-" {
-                let takes_value = HARNESS_VALUES.contains(&arg.as_str());
-                reading.harness.push(arg);
-                if takes_value && let Some(value) = it.next() {
-                    reading.harness.push(value);
-                }
+                // An option and its value, as one: `--skip=--exact`.
+                let value = HARNESS_VALUES.contains(&arg.as_str()).then(|| it.next()).flatten();
+                reading.harness.push(match value {
+                    Some(value) => format!("{arg}={value}"),
+                    None => arg,
+                });
             } else {
                 reading.filters.push(arg);
             }
@@ -2076,12 +2077,18 @@ mod tests {
             if g.int(0u8..8) == 0 {
                 cargo_args.extend(["--manifest-path", "elsewhere/Cargo.toml"].map(String::from));
             }
-            let harness: Vec<String> =
+            let mut harness: Vec<String> =
                 ["--nocapture", "--exact", "--test-threads=1", "--show-output"]
                     .into_iter()
                     .filter(|_| g.int(0u8..3) == 0)
                     .map(String::from)
                     .collect();
+            // An option whose value looks like an option, or like a test.
+            if g.int(0u8..3) == 0 {
+                let value = g.pick(&["--exact", "serve::tests::run"]).to_string();
+                let at = g.int(0..=harness.len());
+                harness.splice(at..at, ["--skip".to_string(), value]);
+            }
             if !harness.is_empty() || g.int(0u8..4) == 0 {
                 cargo_args.push("--".into());
                 cargo_args.extend(harness.iter().cloned());
@@ -2152,13 +2159,18 @@ mod tests {
             let not_exact = |v: &[String]| -> Vec<String> {
                 v.iter().filter(|a| *a != "--exact").cloned().collect()
             };
-            assert_eq!(not_exact(&read.harness), not_exact(split_args(forwarded).0), "{context}");
+            let user_harness = read_command(&[&["test".into(), "--".into()], forwarded].concat());
+            assert_eq!(not_exact(&read.harness), not_exact(&user_harness.harness), "{context}");
             let Some(test) = spec.and_then(|s| s.test) else {
                 assert!(read.filters.is_empty(), "{context}");
                 continue;
             };
             assert!(read.harness.iter().any(|a| a == "--exact"), "{context}");
-            assert_eq!(read.filters, std::slice::from_ref(&test), "{context}");
+            assert_eq!(
+                read.filters,
+                [user_harness.filters, vec![test.clone()]].concat(),
+                "{context}"
+            );
 
             // And the harness itself selects that test, and no other.
             let listed = Command::new(&this)

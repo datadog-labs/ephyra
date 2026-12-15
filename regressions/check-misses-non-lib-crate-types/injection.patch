@@ -1,0 +1,13 @@
+diff --git a/crates/ephyra-cli/src/index.rs b/crates/ephyra-cli/src/index.rs
+index dc676a8..b48e825 100644
+--- a/crates/ephyra-cli/src/index.rs
++++ b/crates/ephyra-cli/src/index.rs
+@@ -145,7 +145,7 @@ impl Index {
+         let mut seen = BTreeSet::new();
+         for member in members {
+             for target in &member.targets {
+-                if !target.is_library() && target.kind != "test" {
++                if !matches!(target.kind.as_str(), "lib" | "rlib" | "test") {
+                     continue;
+                 }
+                 let mut walk = Walk {

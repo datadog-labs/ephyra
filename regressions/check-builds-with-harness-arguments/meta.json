@@ -1,0 +1,24 @@
+{
+ "id": "check-builds-with-harness-arguments",
+ "title": "`ephyra check -- -- --nocapture` passes the harness arguments to cargo's build, which then fails",
+ "class": "cli-run",
+ "symptom": "false-failure",
+ "issue": null,
+ "cause": "`check` gave all of its arguments to the build, harness arguments included, ahead of `--no-run --message-format=json`, so those landed after `--` where the harness reads them, and the build of every test binary failed.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #87",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #87",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:agrees_with_cargo",
+   "name": "ephyra_test_and_check_act_as_cargo_builds_and_runs"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:check_workflow",
+   "name": "check_lists_runs_and_fails_generators_and_strategies"
+  }
+ ]
+}

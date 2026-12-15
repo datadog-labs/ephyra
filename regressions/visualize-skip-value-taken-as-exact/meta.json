@@ -1,0 +1,24 @@
+{
+ "id": "visualize-skip-value-taken-as-exact",
+ "title": "With `--cargo-args \"-- --skip --exact\"`, a rerun in `ephyra visualize` also runs tests whose names contain the one selected",
+ "class": "visualize-run",
+ "symptom": "wrong-result",
+ "issue": null,
+ "cause": "A rerun added `--exact` only when the harness arguments did not have it, and it took the value of `--skip` (or `--logfile`) for an option, so `--skip --exact` counted as `--exact` and the name matched as a substring.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #87",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #87",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::a_run_runs_only_what_it_names"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::run_arguments_follow_the_spec"
+  }
+ ]
+}

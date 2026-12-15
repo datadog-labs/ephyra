@@ -1,0 +1,13 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index 5bacfc7..57f29ae 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -763,7 +763,7 @@ fn instrumented_rustflags(
+             let flags = flags.split(' ').map(str::trim).filter(|flag| !flag.is_empty());
+             Some(flags.map(String::from).collect())
+         },
+-        (None, None) => configured_rustflags(options, dir, say),
++        (None, None) => configured_rustflags(options, dir, say).map(|_| Vec::new()),
+     };
+     let Some(mut flags) = flags else {
+         // Setting either variable here would hide configured flags and could skip tests.
