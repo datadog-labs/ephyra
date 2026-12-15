@@ -1,0 +1,24 @@
+{
+ "id": "visualize-pages-can-be-framed",
+ "title": "`ephyra visualize` pages can be framed by another site",
+ "class": "visualize-origin",
+ "symptom": "security",
+ "issue": null,
+ "cause": "Answers had no `X-Frame-Options`, so another site could frame the page and overlay its Run and Add to targets buttons (clickjacking).",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_this_server_is_answered"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_requests_for_its_own_address_are_answered"
+  }
+ ]
+}

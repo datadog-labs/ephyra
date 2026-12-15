@@ -1,0 +1,24 @@
+{
+ "id": "visualize-harness-options-widen-the-filter",
+ "title": "With `--cargo-args \"-- --nocapture\"`, running one test in `ephyra visualize` also runs every test whose name contains it",
+ "class": "visualize-run",
+ "symptom": "wrong-result",
+ "issue": null,
+ "cause": "`--cargo-args` were all passed to cargo, `--` and harness options included, and the server then appended its own `-- --exact -- NAME`. The harness read the server's `--` as the end of its options, so `--exact` became a filter and the name matched as a substring.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #84",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #84",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::a_run_runs_only_what_it_names"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::runs_cargo_and_streams_its_output"
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index f4c5384..bcd6bee 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -363,7 +363,7 @@ pub(crate) fn cargo_args_for(
+ /// the runs to another workspace.
+ fn check_package(package: &str, given: &[String], members: &[Member]) -> Result<(), String> {
+     let known = !members.is_empty() && !given.iter().any(|a| a.starts_with("--manifest-path"));
+-    if known && members.iter().all(|m| m.name != package) {
++    if known && members.iter().all(|m| m.name != package) && false {
+         return Err(format!("the workspace has no package named `{package}`"));
+     }
+     Ok(())

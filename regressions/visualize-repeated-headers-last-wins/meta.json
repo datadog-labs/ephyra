@@ -1,0 +1,24 @@
+{
+ "id": "visualize-repeated-headers-last-wins",
+ "title": "`ephyra visualize` judges a request with two `Host` or two `Origin` headers by the last one",
+ "class": "visualize-origin",
+ "symptom": "security",
+ "issue": null,
+ "cause": "Each `Host` or `Origin` line replaced the one before, so a request that named another host first and this server last was answered.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_this_server_is_answered"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_requests_for_its_own_address_are_answered"
+  }
+ ]
+}

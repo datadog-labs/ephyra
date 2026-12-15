@@ -1,0 +1,18 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index f4c5384..3b9b71a 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -427,11 +427,11 @@ fn read_request(reader: &mut BufReader<TcpStream>, port: u16) -> io::Result<Opti
+         if let Some(value) = lower.strip_prefix("content-length:") {
+             content_length = value.trim().parse().unwrap_or(0);
+         } else if let Some(value) = lower.strip_prefix("host:") {
+-            host_allowed = Some(host_allowed.is_none() && is_this_server(value.trim(), port));
++            host_allowed = Some(is_this_server(value.trim(), port));
+         } else if let Some(value) = lower.strip_prefix("origin:") {
+             let authority = value.trim().strip_prefix("http://");
+             origin_allowed = Some(
+-                origin_allowed.is_none() && authority.is_some_and(|a| is_this_server(a, port)),
++                authority.is_some_and(|a| is_this_server(a, port)),
+             );
+         }
+     }
