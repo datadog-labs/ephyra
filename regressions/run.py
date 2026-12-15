@@ -98,15 +98,33 @@ def selector(t):
     return ["-p", t.get("package", "ephyra"), *sel, *(["--features", t["features"]] if t.get("features") else [])]
 
 
+def binary(t):
+    return tuple(selector(t)), t.get("instrumented", False)
+
+
+def label_tests(metas):
+    """Give each distinct test a label, qualifying names shared by different binaries."""
+    tests = [t for m in metas for _, t in tests_of(m)]
+    variants = {}
+    for t in tests:
+        variants.setdefault(t["name"], set()).add(binary(t))
+    for t in tests:
+        t["label"] = t["name"]
+        if len(variants[t["name"]]) > 1:
+            sel, instrumented = binary(t)
+            flags = " ".join(sel) + (" -C instrument-coverage" if instrumented else "")
+            t["label"] += f" [{flags}]"
+    return {t["label"]: t for t in tests}
+
+
 def run_tests(tree, tests, log):
-    """Run tests (dicts with package/target/name), grouped by binary. Returns
-    ({name: "ok" | "FAILED" | "crashed" | "missing"}, build_ok)."""
+    """Run tests grouped by binary. Returns ({label: "ok" | "FAILED" | "crashed" | "missing"},
+    build_ok)."""
     groups = {}
     for t in tests:
-        key = (tuple(selector(t)), t.get("instrumented", False))
-        groups.setdefault(key, []).append(t["name"])
+        groups.setdefault(binary(t), {})[t["name"]] = t["label"]
     results, built = {}, True
-    for (sel, instrumented), names in groups.items():
+    for (sel, instrumented), labels in groups.items():
         env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET_DIR),
                    RUST_TEST_THREADS="1" if instrumented else "4")
         if instrumented:
@@ -116,25 +134,25 @@ def run_tests(tree, tests, log):
         if build.returncode != 0:
             log.write(build.stderr)
             built = False
-            for n in names:
-                results[n] = "build failed"
+            for label in labels.values():
+                results[label] = "build failed"
             continue
         # every name in one run: libtest takes several filters; --exact keeps them exact
-        run = subprocess.run(["cargo", "test", *sel, "--", "--exact", *names],
+        run = subprocess.run(["cargo", "test", *sel, "--", "--exact", *labels.keys()],
                              cwd=tree, env=env, capture_output=True, text=True)
         log.write(run.stdout + run.stderr)
         seen = dict(RESULT.findall(run.stdout))
-        if run.returncode != 0 and any(n not in seen for n in names):
+        if run.returncode != 0 and any(n not in seen for n in labels):
             # The binary died (an abort ends every test after it): run the rest one at a
             # time, so each gets its own verdict.
-            for n in [n for n in names if n not in seen]:
+            for n in [n for n in labels if n not in seen]:
                 alone = subprocess.run(["cargo", "test", *sel, "--", "--exact", n],
                                        cwd=tree, env=env, capture_output=True, text=True)
                 log.write(alone.stdout + alone.stderr)
                 verdict = dict(RESULT.findall(alone.stdout)).get(n)
                 seen[n] = verdict or ("crashed" if alone.returncode != 0 else "missing")
-        for n in names:
-            results[n] = seen.get(n, "missing")
+        for name, label in labels.items():
+            results[label] = seen.get(name, "missing")
     return results, built
 
 
@@ -184,7 +202,7 @@ def main():
     for m in elsewhere:
         print(f"{m['id']}: skipped (shows only on {m['os']})")
     metas = [m for m in metas if m not in elsewhere]
-    every = {t["name"]: t for m in metas for _, t in tests_of(m)}
+    every = label_tests(metas)
     # 2. Fix soundness: on the clean tree every oracle and regression test passes.
     t0 = time.time()
     clean, built = run_tests(tree, every.values(), log)
@@ -206,7 +224,7 @@ def main():
             res, built = run_tests(tree, chosen, log)
         finally:
             git_apply(tree, patch, "-R")
-        own = {t["name"] for _, t in tests_of(m, ("oracles",))}
+        own = {t["label"] for _, t in tests_of(m, ("oracles",))}
         caught = sorted(n for n, r in res.items() if r in FAILING)
         missed = sorted(n for n in own if res.get(n) not in FAILING)
         report["entries"][m["id"]] = {"results": res, "caught_by": caught, "built": built}
