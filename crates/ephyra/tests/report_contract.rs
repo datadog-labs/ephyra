@@ -59,6 +59,8 @@ use ephyra::{
     report::FailureKind,
 };
 
+mod common;
+
 const VALUES: u32 = 16;
 const CASES: usize = 300;
 
@@ -429,14 +431,14 @@ fn summaries_are_true(g: &mut Source) -> Result<(), String> {
 
 #[test]
 fn what_a_report_says_is_true() {
-    let mut g = Source::new(58, 0);
-    for i in 0..CASES {
+    let mut g = Source::new(common::seed(58), 0);
+    for i in 0..common::scaled(CASES as u64) {
         let case = draw_case(&mut g);
         if let Err(why) = report_is_true(&case) {
-            panic!("case {i}: {why}\n{case:?}");
+            panic!("case {i}: {why}{}\n{case:?}", common::rerun());
         }
         if let Err(why) = checkers_report_inside_the_support(&mut g) {
-            panic!("case {i}: {why}");
+            panic!("case {i}: {why}{}", common::rerun());
         }
         if let Err(why) = summaries_are_true(&mut g) {
             panic!("case {i}: {why}");

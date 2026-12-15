@@ -8,7 +8,8 @@
 //! `TestResult`, `Result<(), E>`, `Result<bool, E>`, `Result<TestResult, E>`,
 //! `Result<Result<bool, E>, E>`). The run's settings are drawn too: the number of tests,
 //! the discard ratio, `failures(n)`, a zero time budget, whether the property calls
-//! `target`, and a generator whose `filter` can give up before a `map` that relies on it.
+//! `target` and how long the targeted phase runs, and a generator whose `filter` can give
+//! up before a `map` that relies on it.
 //! So is what drives the run: `check`, one of the shipped loops (`fuzz`, `target`,
 //! `perf_fuzz`, with the number of tests as their fuel), or a custom search as
 //! `#[ephyra::test(search = ...)]` runs it, which may return an error. And so is the
@@ -54,6 +55,8 @@ use ephyra::{
     gens,
     loops,
 };
+
+mod common;
 
 /// Input values are `0..VALUES`; each has its own outcome.
 const VALUES: u32 = 16;
@@ -133,6 +136,10 @@ struct Case {
     target: bool,
     driver: Driver,
     clock: Clock,
+    /// `Some(n)`: the targeted phase's own count (`target.tests`). Small counts end the
+    /// phase on its count, often right after a discard, where the loop's check before each
+    /// input does not see it; `None` keeps the default.
+    target_tests: Option<u64>,
     /// `Some(allowed)`: the generator filters to the allowed values, then a `map` asserts
     /// the filter held (it panics on the value a filter that gave up returns).
     filtered: Option<Vec<bool>>,
@@ -177,6 +184,7 @@ fn draw_case(g: &mut Source) -> Case {
             6 if cfg!(ephyra_instrumented) => Clock::Waiting,
             _ => Clock::Plain,
         },
+        target_tests: [Some(1), Some(2), Some(5), None][g.int(0usize..4)],
         filtered: g.bool().then(|| (0..VALUES).map(|_| g.int(0u8..3) < allowed_share).collect()),
     };
     if case.clock != Clock::Plain {
@@ -208,6 +216,9 @@ fn config(case: &Case) -> Config {
         .no_regressions();
     if case.zero_budget {
         config = config.budget(Duration::ZERO);
+    }
+    if let Some(n) = case.target_tests {
+        config.target.tests = n;
     }
     match case.clock {
         Clock::Plain => config,
@@ -451,11 +462,11 @@ fn holds(case: &Case) -> Result<(), String> {
 
 #[test]
 fn a_runs_verdict_matches_what_its_inputs_did() {
-    let mut g = Source::new(63, 0);
-    for i in 0..CASES {
+    let mut g = Source::new(common::seed(63), 0);
+    for i in 0..common::scaled(CASES as u64) {
         let case = draw_case(&mut g);
         if let Err(why) = holds(&case) {
-            panic!("case {i}, {}: {why}\n{case:#?}", SHAPES[case.shape]);
+            panic!("case {i}, {}: {why}{}\n{case:#?}", SHAPES[case.shape], common::rerun());
         }
     }
 }

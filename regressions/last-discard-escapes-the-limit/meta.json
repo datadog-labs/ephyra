@@ -1,0 +1,26 @@
+{
+ "id": "last-discard-escapes-the-limit",
+ "title": "A run passes with one discard over max_discard_ratio * tests when the last input is discarded",
+ "class": "verdict-evidence",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "the loops check the discard limit before each input, so a discard on the last one was never checked: 41 discards under a limit of 40 passed",
+ "reported_by": "the targeted search (ci/targeted.py), on its own pull request #144",
+ "fixed_by": "#144",
+ "oracles": [
+  {
+   "target": "test:verdict_contract",
+   "name": "a_runs_verdict_matches_what_its_inputs_did",
+   "env": {
+    "EPHYRA_CONTRACT_SEED": "97911203504615",
+    "EPHYRA_CONTRACT_SCALE": "50"
+   }
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:stopping",
+   "name": "a_discard_on_the_last_input_still_counts_against_the_limit"
+  }
+ ]
+}

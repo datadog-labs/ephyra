@@ -82,6 +82,15 @@ narrow test catches shows a gap in the properties.
 When a later change makes an injection stop applying, re-derive it on the current tree
 (the README says how). Don't delete the entry: the bug can come back.
 
+### A targeted search on every pull request, and a campaign on request
+
+Every pull request also gets a targeted search (`ci/targeted.py`): the class properties
+that guard the files it changes run under a seed of its own and fifty times the gate's
+budget, and a failure fails the check only if it does not also fail on the base. A
+maintainer can add the `ephyra-campaign` label for a campaign: an agent extends the class
+properties for the change, searches, and comments with what it found and a suggested
+patch. [`ci/campaign/README.md`](ci/campaign/README.md) describes both.
+
 ### Setting up your development environment
 
 - Rust stable; the minimum supported Rust version is 1.88

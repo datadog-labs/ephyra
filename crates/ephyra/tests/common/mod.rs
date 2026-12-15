@@ -123,3 +123,33 @@ where
     }
     Ok(())
 }
+
+/// The outer seed of a class property: `default`, or, when `EPHYRA_CONTRACT_SEED` is set
+/// (a targeted or nightly search), a seed made from it and `default`, so that each property
+/// draws cases of its own. A pull request's gate leaves it unset and runs the fixed seeds.
+pub fn seed(default: u64) -> u64 {
+    match std::env::var("EPHYRA_CONTRACT_SEED").ok().and_then(|s| s.trim().parse::<u64>().ok()) {
+        Some(run) => default ^ run.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(17),
+        None => default,
+    }
+}
+
+/// `n` times `EPHYRA_CONTRACT_SCALE` (1 when unset): how much further a search looks than
+/// the gate.
+pub fn scaled(n: u64) -> u64 {
+    let scale = std::env::var("EPHYRA_CONTRACT_SCALE")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(1)
+        .max(1);
+    n.saturating_mul(scale)
+}
+
+/// How to rerun a search that failed: the two variables, when they are set.
+pub fn rerun() -> String {
+    let vars: Vec<String> = ["EPHYRA_CONTRACT_SEED", "EPHYRA_CONTRACT_SCALE"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}")))
+        .collect();
+    if vars.is_empty() { String::new() } else { format!(" (rerun with {})", vars.join(" ")) }
+}

@@ -413,11 +413,15 @@ where
             self.fail();
         }
         // Whatever ended the search, discards alone are not a pass, and neither is a
-        // discarded replay point when nothing else was tested.
+        // discarded replay point when nothing else was tested, nor a run past its discard
+        // limit: the loops check the limit before each input, so a discard on the last one
+        // went unchecked (41 discards under a limit of 40 passed).
         let replay_discarded = self.report.replay.as_ref().is_some_and(|r| r.discarded);
+        let max_discards =
+            (self.config.max_discard_ratio * self.config.tests as f64).max(0.0) as u64;
         if self.report.status == Status::Passed
-            && self.report.tests == 0
-            && (self.report.discarded > 0 || replay_discarded)
+            && ((self.report.tests == 0 && (self.report.discarded > 0 || replay_discarded))
+                || self.report.discarded > max_discards)
         {
             self.report.status = Status::GaveUp;
         }

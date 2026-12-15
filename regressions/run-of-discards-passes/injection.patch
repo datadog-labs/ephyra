@@ -1,4 +1,5 @@
 diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
+index b857e72..a46960b 100644
 --- a/crates/ephyra/src/runner/mod.rs
 +++ b/crates/ephyra/src/runner/mod.rs
 @@ -228,9 +228,6 @@ pub struct Run<G: Gen, P> {
@@ -19,23 +20,22 @@ diff --git a/crates/ephyra/src/runner/mod.rs b/crates/ephyra/src/runner/mod.rs
              seen: HashSet::new(),
              generated: 0,
              covers: BTreeMap::new(),
-@@ -361,15 +357,6 @@ where
-         } else if self.pending.is_some() {
-             self.fail();
-         }
--        // Whatever ended the search, discards alone are not a pass, and neither is a
--        // discarded replay point when nothing else was tested.
+@@ -365,12 +361,10 @@ where
+         // discarded replay point when nothing else was tested, nor a run past its discard
+         // limit: the loops check the limit before each input, so a discard on the last one
+         // went unchecked (41 discards under a limit of 40 passed).
 -        let replay_discarded = self.report.replay.as_ref().is_some_and(|r| r.discarded);
--        if self.report.status == Status::Passed
--            && self.report.tests == 0
--            && (self.report.discarded > 0 || replay_discarded)
--        {
--            self.report.status = Status::GaveUp;
--        }
-         if self.report.target.is_none() && self.mutations > 0 {
-             self.report.target = self.target_summary(self.mutations);
+         let max_discards =
+             (self.config.max_discard_ratio * self.config.tests as f64).max(0.0) as u64;
+         if self.report.status == Status::Passed
+-            && ((self.report.tests == 0 && (self.report.discarded > 0 || replay_discarded))
+-                || self.report.discarded > max_discards)
++            && self.report.discarded > max_discards
+         {
+             self.report.status = Status::GaveUp;
          }
 diff --git a/crates/ephyra/src/runner/search.rs b/crates/ephyra/src/runner/search.rs
+index d5b3659..5c68523 100644
 --- a/crates/ephyra/src/runner/search.rs
 +++ b/crates/ephyra/src/runner/search.rs
 @@ -65,8 +65,6 @@

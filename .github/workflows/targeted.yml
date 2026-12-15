@@ -1,0 +1,33 @@
+name: Targeted search
+# On every pull request, with no secrets: the class properties that guard the changed files,
+# under a seed of this pull request and fifty times the gate's budget. A failure is run on the
+# base too, and the job fails only on one the pull request introduced. ci/targeted.py.
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  targeted:
+    name: Targeted search on the change
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: >
+          python3 ci/targeted.py
+          --base ${{ github.event.pull_request.base.sha }}
+          --head ${{ github.event.pull_request.head.sha }}
+          --summary "$GITHUB_STEP_SUMMARY"
