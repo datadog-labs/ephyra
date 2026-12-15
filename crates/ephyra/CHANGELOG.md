@@ -40,6 +40,9 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Fixed
 
+- `gens::vec(..).len(range)` and `gens::string_len` panic on an empty range,
+  as `gens::int` does. `len(3..3)`, `len(4..=3)` and `len(..0)` used to be
+  accepted and generate lengths outside the range (#94). By Daniele.
 - A partial `EPHYRA_CONFIG` file overrides only the settings it names, at any
   depth (`{"shrink": {"max_steps": 5}}` keeps `no_shrink()`); `null` clears an
   optional setting. A file with only `{"max_size": 5}` used to reset the tests,
