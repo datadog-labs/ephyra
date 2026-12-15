@@ -1,0 +1,24 @@
+{
+ "id": "check-misses-extern-crate-aliases",
+ "title": "`ephyra check` does not see attributes through an `extern crate` alias",
+ "class": "cli-index",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "`extern crate ephyra as ex;` names the crate `ex` in every module, but the index read only `use` items, so `#[ex::generator]` was silently skipped.",
+ "reported_by": "code review of #155",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::check_finds_every_spelling_of_the_attributes"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "index::tests::extern_crate_names_ephyra_everywhere_from_the_root"
+  }
+ ]
+}

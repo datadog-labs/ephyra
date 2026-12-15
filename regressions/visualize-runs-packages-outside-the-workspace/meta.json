@@ -1,0 +1,29 @@
+{
+ "id": "visualize-runs-packages-outside-the-workspace",
+ "title": "`ephyra visualize` runs a package that is not in the workspace, or a glob of packages",
+ "class": "visualize-run",
+ "symptom": "security",
+ "issue": null,
+ "cause": "The package a request names went to `cargo --package` unchecked, and cargo reads it as a pattern (`*`, `ephyra-c?i`), a version (`ephyra@0.0.1`) or any dependency's name, so a request could run more than the package it named.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #84",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #84",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::a_run_runs_only_what_it_names"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::runs_are_of_workspace_packages"
+  },
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::runs_cargo_and_streams_its_output"
+  }
+ ]
+}

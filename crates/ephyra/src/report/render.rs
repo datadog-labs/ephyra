@@ -18,17 +18,17 @@ use super::{
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let budget_note = if self.stopped_by_budget { " (time budget reached)" } else { "" };
         match self.status {
             Status::Passed => {
                 writeln!(
                     f,
-                    "ephyra: ok, {} tests passed ({} distinct, {} discarded) in {}, seed {}{}",
+                    "ephyra: ok, {} tests passed ({} distinct, {} discarded) in {}, seed {}{budget_note}",
                     self.tests,
                     self.unique_tests,
                     self.discarded,
                     millis(self.duration),
-                    self.seed,
-                    if self.stopped_by_budget { " (stopped by the time budget)" } else { "" }
+                    self.seed
                 )?;
             },
             Status::Failed => {
@@ -89,12 +89,16 @@ impl fmt::Display for Report {
                     None => {
                         writeln!(
                             f,
-                            "  reproduce: EPHYRA_SEED={} (found in the targeted phase)",
-                            self.seed
+                            "  reproduce: EPHYRA_SEED={} (found by mutation)",
+                            failure.seed
                         )?
                     },
                 }
-                writeln!(f, "  or rerun the whole search: Config::default().seed({})", self.seed)?;
+                writeln!(
+                    f,
+                    "  or rerun the whole search: Config::default().seed({})",
+                    failure.seed
+                )?;
                 if let Some(file) = &self.regressions.file
                     && self.regressions.saved
                 {
@@ -105,7 +109,7 @@ impl fmt::Display for Report {
             Status::GaveUp => {
                 writeln!(
                     f,
-                    "ephyra: GAVE UP after {} discarded inputs ({} tests passed), seed {}",
+                    "ephyra: GAVE UP after {} discarded inputs ({} tests passed), seed {}{budget_note}",
                     self.discarded, self.tests, self.seed
                 )?;
             },
@@ -121,7 +125,21 @@ impl fmt::Display for Report {
             },
             Status::Aborted => {
                 let abort = self.abort.as_ref().expect("Aborted reports carry an abort");
-                writeln!(f, "ephyra: ABORTED, the generator panicked: {}", abort.message)?;
+                // A generator panic can also be followed by a search error.
+                if abort.location.is_none()
+                    && self
+                        .health
+                        .iter()
+                        .any(|w| w.kind == super::SEARCH_ERROR && w.message == abort.message)
+                {
+                    writeln!(
+                        f,
+                        "ephyra: ABORTED, search error after {} passing tests",
+                        self.tests
+                    )?;
+                } else {
+                    writeln!(f, "ephyra: ABORTED, the generator panicked: {}", abort.message)?;
+                }
                 if let Some(location) = &abort.location {
                     writeln!(f, "  at {location}")?;
                 }
@@ -133,7 +151,13 @@ impl fmt::Display for Report {
                 f,
                 "  replay point {} {}",
                 replay.point,
-                if replay.reproduced { "reproduced the failure" } else { "passed" }
+                if replay.reproduced {
+                    "reproduced the failure"
+                } else if replay.discarded {
+                    "was discarded, so nothing was tested"
+                } else {
+                    "passed"
+                }
             )?;
         }
         if self.regressions.replayed > 0 {
@@ -300,13 +324,7 @@ fn write_failures(f: &mut fmt::Formatter<'_>, report: &Report) -> fmt::Result {
         }
         match failure.replay {
             Some(point) => writeln!(f, "    reproduce: EPHYRA_REPLAY={point}")?,
-            None => {
-                writeln!(
-                    f,
-                    "    reproduce: EPHYRA_SEED={} (found in the targeted phase)",
-                    report.seed
-                )?
-            },
+            None => writeln!(f, "    reproduce: EPHYRA_SEED={} (found by mutation)", failure.seed)?,
         }
     }
     Ok(())

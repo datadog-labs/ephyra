@@ -1,0 +1,22 @@
+{
+ "id": "mutator-ignores-filter-limit",
+ "title": "check_mutator rejects a filtered generator despite a higher attempt limit",
+ "class": "report-counterexample",
+ "symptom": "false-failure",
+ "issue": 112,
+ "cause": "The mutation source uses the default filter limit even when the run allows more attempts.",
+ "reported_by": "David R. MacIver",
+ "fixed_by": "Bruno Volpato (#75)",
+ "oracles": [
+  {
+   "target": "test:report_contract",
+   "name": "what_a_report_says_is_true"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:mutator_checks",
+   "name": "filtered_mutations_use_the_configured_attempt_limit"
+  }
+ ]
+}

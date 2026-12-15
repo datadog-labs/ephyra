@@ -1,0 +1,24 @@
+{
+ "id": "visualize-trusts-other-local-ports",
+ "title": "`ephyra visualize` accepts POSTs from a page on any local port",
+ "class": "visualize-origin",
+ "symptom": "security",
+ "issue": null,
+ "cause": "`Origin` was checked by prefix (`http://127.0.0.1:` or `http://localhost:`), so any other local web server's page could start runs and change targets.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #85",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_this_server_is_answered"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "lib",
+   "name": "serve::tests::only_requests_for_its_own_address_are_answered"
+  }
+ ]
+}

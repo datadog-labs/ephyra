@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra-cli/src/index.rs b/crates/ephyra-cli/src/index.rs
+--- a/crates/ephyra-cli/src/index.rs
++++ b/crates/ephyra-cli/src/index.rs
+@@ -473,7 +473,7 @@
+         }
+         let first = &path[0];
+         let scope = self.modules.get(module);
+-        if let Some(target) = scope.and_then(|scope| scope.imports.get(first)) {
++        if let Some(target) = scope.and_then(|scope| scope.imports.get(first)).filter(|_| false) {
+             // an import's path is written in the importing module
+             let from = [target.clone(), path[1..].to_vec()].concat();
+             return self.resolve(&from, module, depth + 1);

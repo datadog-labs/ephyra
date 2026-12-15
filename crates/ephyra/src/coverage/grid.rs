@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use super::{
     counters::{
         Delta,
+        Function,
         Functions,
     },
     mapping::Mapping,
@@ -73,10 +74,12 @@ impl Grid {
         }
     }
 
-    /// Render the page. `samples` are `(debug, origin, size)`.
+    /// Render the page. `absent` are the tracked functions without code in the
+    /// binary, `samples` are `(debug, origin, size)`.
     pub fn render(
         &self,
         selected: &[usize],
+        absent: &[Function],
         facts: &Facts<'_>,
         targets: &[TargetOutcome],
         samples: &[(String, String, usize)],
@@ -95,8 +98,9 @@ impl Grid {
             .map(|&fi| all[fi].name.clone());
         let mut files: BTreeMap<usize, Vec<serde_json::Value>> = BTreeMap::new();
         let mut reached = 0usize;
-        for &fi in selected {
-            let function = &all[fi];
+        // Indices past the end stand for functions that no input entered.
+        let tracked = selected.iter().map(|&fi| (fi, &all[fi])).chain((all.len()..).zip(absent));
+        for (fi, function) in tracked {
             let Some(mapped) = self.mapping.function(function.name_ref, function.func_hash) else {
                 continue;
             };
@@ -124,8 +128,6 @@ impl Grid {
                 }));
             }
         }
-        let file_index: BTreeMap<usize, usize> =
-            files.keys().enumerate().map(|(i, &f)| (f, i)).collect();
         let files_json: Vec<serde_json::Value> = files
             .iter()
             .map(|(&file, functions)| {
@@ -141,13 +143,16 @@ impl Grid {
         let targets_json: Vec<serde_json::Value> = targets
             .iter()
             .map(|t| {
-                let file_idx = self
-                    .mapping
-                    .files
-                    .iter()
-                    .enumerate()
-                    .find(|(_, f)| super::locate::same_file(f, &t.target.file))
-                    .and_then(|(i, _)| file_index.get(&i).copied());
+                // Several crates can have a `src/lib.rs`. Link to a rendered
+                // file that contains at least one of the target's lines.
+                let range = u64::from(t.target.begin_line)..=u64::from(t.target.end_line);
+                let file_idx = files.iter().position(|(&file, functions)| {
+                    super::locate::same_file(&self.mapping.files[file], &t.target.file)
+                        && functions
+                            .iter()
+                            .flat_map(|f| f["lines"].as_array().expect("rendered lines"))
+                            .any(|line| line[0].as_u64().is_some_and(|n| range.contains(&n)))
+                });
                 json!({
                     "file": t.target.file,
                     "begin_line": t.target.begin_line,

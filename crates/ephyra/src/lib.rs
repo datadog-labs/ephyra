@@ -15,7 +15,8 @@
 //!   generator (`#[derive(Arbitrary)]` with the `derive` feature).
 //! - [`check`] runs a property, shrinks the first failure with the
 //!   generator's shrinker, remembers it in a regressions file and returns a
-//!   [`Report`] with a replay point. [`quickcheck`] is `check` with defaults.
+//!   [`Report`] with a replay point for a draw or the search seed for a
+//!   mutation. [`quickcheck`] is `check` with defaults.
 //!   With [`Config::failures`] it collects several distinct failures,
 //!   grouped by [`signature`].
 //! - [`check_generator`], [`check_shrinker`] and [`check_mutator`] verify a
@@ -49,9 +50,10 @@
 //! report.assert_passed();
 //! ```
 //!
-//! A property may return `bool`, `()`, `Result<_, E: Debug>` or
-//! [`TestResult`]; a panic counts as a failure and its message and location
-//! go in the report.
+//! A property may return `bool`, `()`, [`TestResult`] or a
+//! `Result<_, E: Debug>` of one of these, where `Ok` takes the verdict of its
+//! value; a panic counts as a failure and its message and location go in the
+//! report.
 //!
 //! # Writing a generator
 //!
@@ -176,6 +178,9 @@ pub use {
     },
 };
 
+pub use report::__print_passed;
+#[doc(hidden)]
+pub use runner::returned as __search;
 #[doc(hidden)]
 pub use verify::{
     __check_generator,

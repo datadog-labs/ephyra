@@ -9,6 +9,8 @@ mod failures;
 pub mod labels;
 pub(crate) mod panic;
 mod remember;
+#[doc(hidden)]
+pub mod returned;
 mod search;
 mod shrinking;
 mod stats;
@@ -17,6 +19,7 @@ pub mod testable;
 use std::{
     collections::{
         BTreeMap,
+        HashMap,
         HashSet,
     },
     fmt::Debug,
@@ -65,6 +68,7 @@ use self::{
         Naming,
         Skipped,
     },
+    remember::Made,
     shrinking::{
         Found,
         Shrinking,
@@ -85,13 +89,15 @@ pub(crate) use self::{
 /// Run `property` against inputs from `generator` until [`Config::tests`]
 /// inputs pass, one fails, too many are discarded, or a time limit elapses.
 /// With [`Config::failures`] above 1, a failure does not end the run until
-/// that many distinct failures are found (see [`signature`](crate::signature)).
+/// that many distinct failures are found (see [`signature`](crate::signature)),
+/// and failing inputs count toward [`Config::tests`] as passing ones do.
 ///
 /// Before random testing, an explicit replay point ([`Config::replay`] or
 /// `EPHYRA_REPLAY`) and any stored regressions for this property are
 /// regenerated and tested. A failing input is shrunk with the generator's
 /// shrinker (see [`Config::shrink`]), remembered in the regressions file,
-/// and reported with the seed and iteration that regenerate it.
+/// and reported with the seed and iteration that regenerate it (the seed of
+/// the search, for a mutant).
 /// Environment overrides (`EPHYRA_*`, see [`config`](crate::config)) are
 /// applied on top of `config`.
 ///
@@ -115,15 +121,7 @@ where
     R: Testable,
     P: FnMut(G::Value) -> R,
 {
-    let mut run = Run::new(config, generator, property);
-    if run.remembered() {
-        return run.finish();
-    }
-    run.random_search();
-    if run.carry_on() && run.report.status == Status::Passed {
-        run.targeted_search();
-    }
-    run.finish()
+    Run::new(config, generator, property).search()
 }
 
 /// [`check`] with the type's [`Arbitrary`] generator and the default
@@ -152,7 +150,8 @@ fn property_name(config: &Config) -> String {
 }
 
 /// One property-based test as a sequence of steps, for testing loops
-/// written by hand. [`check`] is this loop:
+/// written by hand. [`check`] uses this loop for random testing and may
+/// add a targeted phase before [`finish`](Self::finish).
 ///
 /// ```
 /// use ephyra::{Config, Run, gens};
@@ -161,11 +160,13 @@ fn property_name(config: &Config) -> String {
 /// let mut run = Run::new(&config, gens::vec(gens::int(-100i32..=100)), |v: Vec<i32>| {
 ///     v.iter().map(|&x| i64::from(x)).sum::<i64>().abs() < 1_000_000
 /// });
-/// while run.wants_more() {
-///     let Some(input) = run.draw() else { continue };
-///     let tested = run.test(&input);
-///     if tested.passed() {
-///         run.keep(input.value, &tested);
+/// if !run.remembered() {
+///     while run.wants_more() {
+///         let Some(input) = run.draw() else { continue };
+///         let tested = run.test(&input);
+///         if tested.passed() {
+///             run.keep(input.value, &tested);
+///         }
 ///     }
 /// }
 /// let report = run.finish();
@@ -179,11 +180,13 @@ fn property_name(config: &Config) -> String {
 /// verdict, labels, features, timing and coverage in the report. Passing
 /// inputs may be [kept](Self::keep) as seeds for mutation and taken back
 /// with [`pool_pick`](Self::pool_pick). [`wants_more`](Self::wants_more)
-/// applies the stopping rules (the number of tests, the time budget, the
-/// timeout, the discard limit, and a failure). Shrinking is a step too:
-/// [`shrink`](Self::shrink) runs the built-in driver on the failure
-/// whenever the loop likes, or [`reproduces`](Self::reproduces) and
-/// [`shrunk_to`](Self::shrunk_to) let the loop drive its own.
+/// tests the replay point and the stored regressions the first time it is
+/// called (see [`remembered`](Self::remembered)) and applies the stopping
+/// rules (the number of tests, the time budget, the timeout, the discard
+/// limit, and a failure). Shrinking is a step too: [`shrink`](Self::shrink)
+/// runs the built-in driver on the failure whenever the loop likes, or
+/// [`reproduces`](Self::reproduces) and [`shrunk_to`](Self::shrunk_to) let
+/// the loop drive its own.
 /// [`finish`](Self::finish) shrinks the first failure if nothing did,
 /// localizes it, remembers it and writes the report, its files and its
 /// pages.
@@ -192,7 +195,7 @@ fn property_name(config: &Config) -> String {
 /// distinct failures: [`test`](Self::test) keeps the first failure of each
 /// new signature, and [`wants_more`](Self::wants_more) shrinks, remembers
 /// and records it, then lets the loop go on until that many are found or
-/// the budget ends. A loop that shrinks by hand calls
+/// the tests or time run out. A loop that shrinks by hand calls
 /// [`shrink`](Self::shrink), [`reproduces`](Self::reproduces) or
 /// [`shrunk_to`](Self::shrunk_to) when a failed test leaves
 /// [`failure`](Self::failure) set, before the next `wants_more`.
@@ -216,10 +219,14 @@ fn property_name(config: &Config) -> String {
 /// assert_eq!(shrunk, ["[3]", "[7]"]);
 /// ```
 ///
-/// A loop is reproducible by seed: all randomness comes from the run, so
-/// the same seed replays the same run. Inputs from `draw` also carry a
-/// [replay point](Input::replay) that regenerates them alone; mutants do
-/// not, so a failure found by mutation is remembered by its rendering.
+/// To replay saved inputs, call [`remembered`](Self::remembered) before
+/// starting the search. Inputs from `draw` carry a [replay point](Input::replay).
+/// For a failing mutant, the runner saves the original draw and the sequence
+/// of mutation iterations. In a custom loop, keep each parent with
+/// [`keep`](Self::keep) or [`keep_always`](Self::keep_always) before testing
+/// another input. The [`loops`](crate::loops) module tracks parents in its
+/// seed pools. If the runner cannot reconstruct the failure, it warns and
+/// gives the seed to repeat the search.
 pub struct Run<G: Gen, P> {
     config: Config,
     generator: G,
@@ -227,9 +234,17 @@ pub struct Run<G: Gen, P> {
     /// Also the run's seed and property name.
     report: Report,
     started: Instant,
+    /// Whether the time budget ran out before the first input and the run
+    /// was let on, once, to try one.
+    overtime: bool,
     seen: HashSet<u64>,
     generated: u64,
     pool: Pool<G::Value>,
+    /// How the values kept as seeds were made, by the hash of their
+    /// rendering.
+    seeds: HashMap<u64, Made<u64>>,
+    /// The same for the last input tested.
+    tested: Option<(u64, Made<G::Value>)>,
     /// `cover` labels: (times met, times seen) over passing tests.
     covers: BTreeMap<String, (u64, u64)>,
     stats: Stats,
@@ -243,11 +258,18 @@ pub struct Run<G: Gen, P> {
     /// With `Config::failures` above 1: the signatures found, in order,
     /// with how many failures had each.
     distinct: Vec<(exec::Signature, u64)>,
+    /// Failing inputs of the search, which count toward `Config::tests`.
+    failed: u64,
     /// Mutations made through [`mutate`](Self::mutate), for the target
     /// summary of hand-written loops.
     mutations: u64,
     /// The pending failure's shrinking, once it was reproduced.
     shrinking: Option<Shrinking<G::Value>>,
+    /// What [`remembered`](Self::remembered) returned, once it ran.
+    remembered: Option<bool>,
+    /// Replay points this run saved before it tested the stored regressions.
+    #[cfg(feature = "json")]
+    appended: HashSet<crate::config::ReplayPoint>,
     /// Held while coverage is collected, so runs do not interleave.
     #[cfg(feature = "coverage")]
     lease: Option<crate::coverage::Lease>,
@@ -265,8 +287,19 @@ where
     /// started when configured and the binary is instrumented, and the
     /// report begun.
     pub fn new(config: &Config, generator: G, property: P) -> Self {
+        Self::with_property(config, generator, |_| property)
+    }
+
+    /// Build a checker with the same configuration that drives the run.
+    pub(crate) fn with_property(
+        config: &Config,
+        generator: G,
+        make_property: impl FnOnce(&Config) -> P,
+    ) -> Self {
         let (config, problems) = config.clone().apply_env_vars(std::env::vars());
-        let seed = config.seed.unwrap_or_else(random_seed);
+        // With a replay point and no seed, the point's seed: it is the run the report's
+        // "rerun the whole search" line and `Report::seed` must name (#98).
+        let seed = config.seed.or(config.replay.map(|p| p.seed)).unwrap_or_else(random_seed);
         let mut report = Report {
             name: property_name(&config),
             run: crate::report::RunSpec::current(),
@@ -275,6 +308,7 @@ where
         for problem in problems {
             report.warn("config_env", problem);
         }
+        let property = make_property(&config);
         let mut sinks: Vec<Box<dyn crate::sink::RunSink>> = Vec::new();
         #[cfg(feature = "json")]
         if let Some(dir) = &config.report.observations {
@@ -289,17 +323,24 @@ where
         }
         sinks.extend(crate::sink::open(&crate::sink::RunInfo { property: &report.name, seed }));
         let naming = (config.failures > 1).then(|| {
-            Naming { name: config.signature.clone(), limit: config.report.truncate_debug_at }
+            Naming {
+                name: config.signature.clone(),
+                limit: config.report.truncate_debug_at,
+                panicked: None,
+            }
         });
         #[cfg_attr(not(feature = "coverage"), allow(unused_mut))]
         let mut run = Run {
             pool: Pool::new(config.target.pool_size, config.target.energy),
+            seeds: HashMap::new(),
+            tested: None,
             stats: Stats::new(config.report.samples),
             config,
             generator,
             exec: Exec { property, coverage: CoverageState::default(), sinks, naming },
             report,
             started: Instant::now(),
+            overtime: false,
             seen: HashSet::new(),
             generated: 0,
             covers: BTreeMap::new(),
@@ -307,16 +348,33 @@ where
             rng: ChaCha8Rng::seed_from_u64(mix(seed, u64::MAX - 1)),
             pending: None,
             distinct: Vec::new(),
+            failed: 0,
             mutations: 0,
             shrinking: None,
+            remembered: None,
+            #[cfg(feature = "json")]
+            appended: HashSet::new(),
             #[cfg(feature = "coverage")]
             lease: None,
         };
         #[cfg(feature = "coverage")]
         {
             run.lease = run.enable_coverage();
+            // Coverage setup can wait for another run to release the process-wide lock.
+            run.started = Instant::now();
         }
         run
+    }
+
+    pub(crate) fn search(mut self) -> Report {
+        if self.remembered() {
+            return self.finish();
+        }
+        self.random_search();
+        if self.carry_on() && self.report.status == Status::Passed {
+            self.targeted_search();
+        }
+        self.finish()
     }
 
     /// The generator, for loops that shrink or mutate by hand.
@@ -341,14 +399,33 @@ where
     /// failure not yet recorded, with [`Config::failures`] above 1), then
     /// the final statistics, health checks and report output (JSON,
     /// observations, profile, the coverage grid).
-    pub fn finish(mut self) -> Report {
+    pub fn finish(self) -> Report {
+        self.finish_search(None)
+    }
+
+    /// [`finish`](Self::finish) a custom search that ended with
+    /// `search_error`, for `#[ephyra::test(search = ...)]`.
+    pub(crate) fn finish_search(mut self, search_error: Option<String>) -> Report {
+        self.warn_untested();
         if self.wanted() > 1 {
             self.finish_failures();
         } else if self.pending.is_some() {
             self.fail();
         }
+        // Whatever ended the search, discards alone are not a pass, and neither is a
+        // discarded replay point when nothing else was tested.
+        let replay_discarded = self.report.replay.as_ref().is_some_and(|r| r.discarded);
+        if self.report.status == Status::Passed
+            && self.report.tests == 0
+            && (self.report.discarded > 0 || replay_discarded)
+        {
+            self.report.status = Status::GaveUp;
+        }
         if self.report.target.is_none() && self.mutations > 0 {
             self.report.target = self.target_summary(self.mutations);
+        }
+        if let Some(error) = search_error {
+            self.report.search_error(error);
         }
         self.summarize();
         #[cfg(feature = "coverage")]
@@ -401,7 +478,8 @@ where
         let signature = self.shrinking.as_ref()?.signature.clone();
         let (parent, at) = {
             let found = self.pending.as_ref()?;
-            (found.input.value.clone(), found.derived("branch", self.report.seed))
+            let at = exec::At { seed: self.report.seed, ..found.derived("branch") };
+            (found.input.value.clone(), at)
         };
         let iteration = self.next_iteration();
         let origin = crate::report::Origin::Branch;

@@ -70,6 +70,8 @@ pub(super) struct Naming {
     pub(super) name: Option<crate::config::SignatureFn>,
     /// `Config::report.truncate_debug_at`, for the value it is shown.
     pub(super) limit: usize,
+    /// The first panic of `name`.
+    pub(super) panicked: Option<PanicInfo>,
 }
 
 /// One run of the property.
@@ -138,15 +140,15 @@ impl<P> Exec<P> {
     /// How `result` failed, if it did: its kind and panic site, or, when
     /// the run looks for several failures, its name: `named` (from
     /// [`signature`](crate::signature)), else what `Config::signature`
-    /// makes of it and `value`, else [`default_name`].
+    /// makes of it and `value`, else (or when that panics) [`default_name`].
     pub(super) fn signature<T: Debug>(
-        &self,
+        &mut self,
         result: &Result<Outcome, PanicInfo>,
         named: Option<String>,
         value: Option<&T>,
     ) -> Option<Signature> {
         let failed = Signature::of(result)?;
-        let Some(naming) = &self.naming else {
+        let Some(naming) = &mut self.naming else {
             return Some(failed);
         };
         let name = named
@@ -154,7 +156,14 @@ impl<P> Exec<P> {
                 let (name, value) = (naming.name.as_ref()?, value?);
                 let (kind, message, location) = super::shrinking::details(result.clone());
                 let value = cap(format!("{value:?}"), naming.limit);
-                Some(name.call(&crate::report::FailureInfo { kind, message, location, value }))
+                let failure = crate::report::FailureInfo { kind, message, location, value };
+                match panic::catch(|| name.call(&failure)) {
+                    Ok(name) => Some(name),
+                    Err(info) => {
+                        naming.panicked.get_or_insert(info);
+                        None
+                    },
+                }
             })
             .unwrap_or_else(|| default_name(result));
         Some(Signature::Named(name))
@@ -177,15 +186,7 @@ pub(super) fn case_status(
         Ok(Outcome::Discard(reason)) => (CaseStatus::GaveUp, reason.clone()),
         Ok(Outcome::False) => (CaseStatus::Failed, "the property returned false".to_string()),
         Ok(Outcome::Fail(message)) => (CaseStatus::Failed, message.clone()),
-        Err(info) => {
-            (
-                CaseStatus::Failed,
-                match &info.location {
-                    Some(at) => format!("panicked at {at}: {}", info.message),
-                    None => format!("panicked: {}", info.message),
-                },
-            )
-        },
+        Err(info) => (CaseStatus::Failed, info.to_string()),
     }
 }
 
@@ -213,6 +214,10 @@ pub struct Input<T> {
     /// The value.
     pub value: T,
     pub(super) point: Option<ReplayPoint>,
+    /// The seed its randomness comes from.
+    pub(super) seed: u64,
+    /// The value a mutant was made from, while failures are saved.
+    pub(super) parent: Option<T>,
     pub(super) size: usize,
     pub(super) iteration: u64,
     pub(super) origin: crate::report::Origin,
@@ -241,11 +246,15 @@ impl<T> Input<T> {
         self.origin
     }
 
-    /// Where it sits in the observation file, recorded as `origin`; mutants
-    /// carry the run's `seed`.
-    pub(super) fn at(&self, origin: &'static str, seed: u64) -> At {
-        let seed = self.point.map_or(seed, |p| p.seed);
-        At { origin, seed, iteration: self.iteration, size: self.size, generate: self.generate }
+    /// Where it sits in the observation file, recorded as `origin`.
+    pub(super) fn at(&self, origin: &'static str) -> At {
+        At {
+            origin,
+            seed: self.seed,
+            iteration: self.iteration,
+            size: self.size,
+            generate: self.generate,
+        }
     }
 }
 
@@ -336,10 +345,13 @@ where
         self.report.gen_time += generate;
         self.stats.gen_micros.push(micros(generate));
         match (made, source.discarded()) {
-            (Err(info), _) => Err(Skipped::Panicked(info)),
-            (Ok(_), Some(reason)) => Err(Skipped::Discarded(reason.to_string(), generate)),
+            // The code after a discard can meet a value that a filter
+            // rejected: its panic is part of the discard.
+            (_, Some(reason)) => Err(Skipped::Discarded(reason.to_string(), generate)),
+            (Err(info), None) => Err(Skipped::Panicked(info)),
             (Ok(value), None) => {
-                Ok(Input { value, point: None, size, iteration, origin, generate })
+                let (point, parent) = (None, None);
+                Ok(Input { value, point, seed, parent, size, iteration, origin, generate })
             },
         }
     }
@@ -460,15 +472,18 @@ where
     /// With [`Config::failures`](crate::Config::failures) above 1, the
     /// first failure of each new [signature](crate::signature) is kept
     /// instead (see [`failure`](Self::failure)), and failures with a
-    /// signature already seen are counted against it. The next call to
+    /// signature already seen are counted against it. Each failing input
+    /// counts toward [`Config::tests`](crate::Config::tests), as a passing
+    /// one does. The next call to
     /// [`wants_more`](Self::wants_more) (or `test`, or `finish`) shrinks,
     /// remembers and records the kept failure, and the run goes on until
     /// that many distinct failures are found; a loop that shrinks by hand
     /// does so right after `test` reports a failure with
     /// [`failure`](Self::failure) set.
     pub fn test(&mut self, input: &Input<G::Value>) -> Tested {
-        let (tested, found) = self.test_input(input, true);
+        let (tested, found, _) = self.test_input(input, true);
         if let Some(found) = found {
+            self.failed += 1;
             self.note_failure(found);
         }
         tested
@@ -476,16 +491,19 @@ where
 
     /// Test `input`, counting passes and discards when `record`. Returns
     /// the failure alongside the verdict for callers that keep failures
-    /// themselves.
+    /// themselves, and the reason of a discard that was not recorded.
     pub(super) fn test_input(
         &mut self,
         input: &Input<G::Value>,
         record: bool,
-    ) -> (Tested, Option<Found<G::Value>>) {
+    ) -> (Tested, Option<Found<G::Value>>, Option<String>) {
         self.generated += 1;
         let hash = debug_hash(&input.value);
         self.note_distinct(hash);
-        let at = input.at(input.origin.as_str(), self.report.seed);
+        if self.saves() {
+            self.tested = input.made().map(|made| (hash, made));
+        }
+        let at = input.at(input.origin.as_str());
         let Ran { result, observed, elapsed, novelty, signature } =
             self.run_property(input.value.clone(), at);
         let limit = self.config.report.truncate_debug_at;
@@ -510,18 +528,26 @@ where
                         provenance,
                     );
                 }
-                (Tested { verdict: Verdict::Passed, novelty, score, elapsed }, None)
+                (Tested { verdict: Verdict::Passed, novelty, score, elapsed }, None, None)
             },
             Ok(Outcome::Discard(reason)) => {
-                if record {
+                let unrecorded = if record {
                     self.record_discard(reason);
-                }
-                (Tested { verdict: Verdict::Discarded, novelty, score: None, elapsed }, None)
+                    None
+                } else {
+                    Some(reason)
+                };
+                let tested = Tested { verdict: Verdict::Discarded, novelty, score: None, elapsed };
+                (tested, None, unrecorded)
             },
             result => {
                 let signature = signature.expect("failures have a signature");
                 let found = Found { input: input.clone(), result, signature };
-                (Tested { verdict: Verdict::Failed, novelty, score: None, elapsed }, Some(found))
+                (
+                    Tested { verdict: Verdict::Failed, novelty, score: None, elapsed },
+                    Some(found),
+                    None,
+                )
             },
         }
     }
@@ -545,7 +571,7 @@ where
         match self
             .produce(self.report.seed, iteration, origin, |g, source| g.mutate(parent, source))
         {
-            Ok(input) => Some(input),
+            Ok(input) => Some(Input { parent: self.saves().then(|| parent.clone()), ..input }),
             Err(Skipped::Discarded(reason, _)) => {
                 self.record_discard(reason);
                 None
@@ -562,9 +588,10 @@ where
 /// failures of a run that looks for several.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Signature {
-    /// The kind, and for panics the site. Messages are ignored because
-    /// they usually embed the input.
-    Failure { kind: FailureKind, panic_site: Option<(String, u32)> },
+    /// The kind, and for panics the site: file, line and column, as two panics on
+    /// one line (`a.unwrap() + b.expect("b")`) are two failures (#100). Messages are
+    /// ignored because they usually embed the input.
+    Failure { kind: FailureKind, panic_site: Option<(String, u32, u32)> },
     /// A failure's name, when the run looks for several (see
     /// [`Exec::signature`]).
     Named(String),
@@ -578,7 +605,10 @@ impl Signature {
             Ok(Outcome::False) => (FailureKind::False, None),
             Ok(Outcome::Fail(_)) => (FailureKind::Error, None),
             Err(info) => {
-                (FailureKind::Panic, info.location.as_ref().map(|l| (l.file.clone(), l.line)))
+                (
+                    FailureKind::Panic,
+                    info.location.as_ref().map(|l| (l.file.clone(), l.line, l.column)),
+                )
             },
         };
         Some(Signature::Failure { kind, panic_site })
@@ -590,7 +620,7 @@ impl Signature {
             Signature::Named(name) => name.clone(),
             Signature::Failure { kind, panic_site } => {
                 match panic_site {
-                    Some((file, line)) => format!("{file}:{line}"),
+                    Some((file, line, column)) => format!("{file}:{line}:{column}"),
                     None => format!("{kind:?}"),
                 }
             },

@@ -1,0 +1,13 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index f4c5384..5ac19ca 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -620,7 +620,7 @@ fn run_command(
+     cargo_args: &[String],
+     members: &[Member],
+ ) -> Result<(Vec<String>, Vec<String>), String> {
+-    let (given, forwarded) = split_args(cargo_args);
++    let (given, forwarded): (&[String], &[String]) = (cargo_args, &[]);
+     let package = spec.and_then(|s| s.package.as_deref());
+     let (extra, notes) = cargo_args_for(package, given, members);
+     let args = run_args(spec, &extra, forwarded)?;

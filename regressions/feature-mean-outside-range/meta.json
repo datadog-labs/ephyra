@@ -1,0 +1,22 @@
+{
+ "id": "feature-mean-outside-range",
+ "title": "A feature's mean can lie outside its minimum and maximum",
+ "class": "report-histogram",
+ "symptom": "wrong-result",
+ "issue": null,
+ "cause": "The mean is the rounded sum divided by the count; the rounding errors of the sum can carry it past the maximum, even when every value is equal. #78 clamped the mean only when the sum overflowed.",
+ "reported_by": "found by what_a_report_says_is_true while consolidating #78",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "target": "test:report_contract",
+   "name": "what_a_report_says_is_true"
+  }
+ ],
+ "regression": [
+  {
+   "target": "lib",
+   "name": "report::tests::the_mean_of_equal_values_is_that_value"
+  }
+ ]
+}

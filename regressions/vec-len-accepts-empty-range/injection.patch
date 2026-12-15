@@ -1,0 +1,28 @@
+diff --git a/crates/ephyra/src/gens/primitives.rs b/crates/ephyra/src/gens/primitives.rs
+--- a/crates/ephyra/src/gens/primitives.rs
++++ b/crates/ephyra/src/gens/primitives.rs
+@@ -448,15 +448,17 @@ pub struct VecGen<G> {
+ impl<G> VecGen<G> {
+     /// Restrict the length to `range`. An unbounded upper end means
+     /// `max(min, size)`.
+-    ///
+-    /// # Panics
+-    /// If `range` is empty, as [`int`] does.
+     pub fn len(mut self, range: impl RangeBounds<usize>) -> Self {
+-        let (lo, hi) = resolve_range::<usize>(&range);
+-        self.min = usize::from_i128(lo);
++        use std::ops::Bound;
++        self.min = match range.start_bound() {
++            Bound::Included(&n) => n,
++            Bound::Excluded(&n) => n + 1,
++            Bound::Unbounded => 0,
++        };
+         self.max = match range.end_bound() {
+-            std::ops::Bound::Unbounded => None,
+-            _ => Some(usize::from_i128(hi)),
++            Bound::Included(&n) => Some(n),
++            Bound::Excluded(&n) => Some(n.saturating_sub(1)),
++            Bound::Unbounded => None,
+         };
+         self
+     }

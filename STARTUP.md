@@ -71,10 +71,11 @@ all of them.
 
 To find many bugs in one long run instead of stopping at the first, set
 `Config::failures(n)` (or `EPHYRA_FAILURES=n`): the run goes on until it has
-`n` distinct failures, shrinks each one and reports each with its own replay
-line. Failures are told apart by where the property panicked; name them
-yourself with `ephyra::signature("display not reparsable: SHOW")` inside the
-property, or with `Config::signature`, when one assertion covers many causes.
+`n` distinct failures or its tests or time run out, shrinks each one and
+reports how to reproduce each one. Failures are told apart by where the
+property panicked; name them yourself with
+`ephyra::signature("display not reparsable: SHOW")` inside the property, or
+with `Config::signature`, when one assertion covers many causes.
 
 Short runs find shallow bugs. Once the properties pass a quick run, run
 them longer and in the background, with several seeds (`EPHYRA_SEED`) and a
@@ -82,15 +83,24 @@ time budget (`EPHYRA_BUDGET_MS`). With the `coverage` feature
 (`RUSTFLAGS="-C instrument-coverage"`, one test thread), reports say which
 functions and lines were never reached: that is where to aim next. From a
 separate test crate, set `EPHYRA_COVERAGE_FILTER=<crate under test>` (the
-default tracks the test crate itself), and check the report's `coverage:`
+default tracks the test crate itself), use `cargo test -- --show-output` to see
+the report of a passing `#[ephyra::test]`, and check the report's `coverage:`
 line names that crate; `.ephyra/coverage/<property>.html` shows files and
-lines.
+lines. These counters belong to the test process. If the driver starts a
+child process or calls a server, collect coverage in that process with its
+own runtime tools before using uncovered lines to guide the generator.
+
+If an uncalled function is missing from an integration test report, the linker may have omitted its coverage mapping. See [Coverage](API.md#coverage-in-process-no-llvm-tools) for ways to retain more mappings.
 
 ## 5. When a property fails
 
-1. **Replay** it with the `EPHYRA_REPLAY` value the report prints, and put
-   the shrunk counterexample in a plain test that fails on the unmodified
-   code.
+1. **Reproduce** the failure with the `reproduce:` line of the report.
+   `EPHYRA_REPLAY` regenerates the input, provided the generator and its
+   settings are unchanged. A failure found by mutation has only a seed:
+   rerun the search with it and the same configuration, and with a test
+   count rather than a time budget, which can stop the rerun before it gets
+   there. Put the shrunk counterexample in a plain test that fails on the
+   unmodified code.
 2. **Triage** it:
 
    | Verdict | Signs | Action |

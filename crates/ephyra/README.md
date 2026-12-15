@@ -33,6 +33,8 @@ ephyra: FAILED, property returned false
   remembered in .ephyra/regressions/insertion_sort.jsonl
 ```
 
+Use `cargo test -- --show-output` to see the full report of a passing `#[ephyra::test]`. Even without this flag, the test warns on standard error about ignored settings, stale regressions, unmet `cover` conditions, and replay points that did not reproduce a failure.
+
 ## The idea
 
 Most property-testing libraries hide shrinking inside the generator so that
@@ -54,10 +56,12 @@ minute, and their correctness is a property the library checks for you.
   `check_mutator` checks mutants; `check_generator` checks the support
   itself. They run through `check`, so they shrink and replay like any
   other property.
-- **Everything is reproducible.** A failure is `seed:iteration`;
-  `EPHYRA_REPLAY` regenerates it without searching. Failures are
-  remembered in a regressions file that is replayed first next time and
-  flags entries whose generator has changed.
+- **Everything is reproducible.** A generated failure is `seed:iteration`;
+  `EPHYRA_REPLAY` regenerates it without searching, as long as the
+  generator and its settings are unchanged. A failure found by mutation
+  reproduces from the run's seed. Failures are remembered in a regressions
+  file, those found by mutation with the mutations that made them, which is
+  replayed first next time and flags entries whose generator has changed.
 - **Everything is configurable and machine-readable.** Every setting is a
   `Config` field, a `EPHYRA_*` variable, or a JSON file, and `Report`
   is JSON as well as text.
@@ -136,19 +140,25 @@ let report = check(&Config::default().tests(500), gens::vec(gens::int(-50i32..=5
 report.assert_passed();
 ```
 
-Properties may return `bool`, `()`, `Result<_, E: Debug>` or `TestResult`;
-a panic is a failure with its message and location captured. `assume!`
-discards inputs that do not apply.
+Properties may return `bool`, `()`, `TestResult` or a `Result<_, E: Debug>`
+of one of these, where `Ok` takes the verdict of its value; a panic is a
+failure with its message and location captured. `assume!` discards inputs
+that do not apply.
 
 ## Writing your own loop
 
 `check` is a loop over public steps, and the steps are yours to arrange.
 A `Run` applies the configuration, owns the seed and the report, and offers
-`draw`, `test`, `keep`, `pool_pick`, `mutate` and `wants_more`; `finish`
+`draw`, `test`, `keep`, `pool_pick`, `mutate` and `wants_more`. `finish`
 shrinks the first failure, localizes it, remembers it and writes the
-report. The `Run` documentation spells out each step, and
+report. The first call to `wants_more` or the first iteration of a built-in
+search loop tests the `EPHYRA_REPLAY` input and stored regressions. If your
+loop uses neither, call `remembered` before testing inputs. The `Run`
+documentation spells out each step, and
 [`examples/custom_loop.rs`](https://github.com/datadog-labs/ephyra/blob/main/crates/ephyra/examples/custom_loop.rs)
 replaces the built-in targeted phase with a hill-climb.
+
+If you create the `Run` yourself, call `run.remembered()` first. If it returns `true`, skip the search and call `run.finish()`. To save failures found by mutation, keep each parent with `keep` or `keep_always` before testing another input. The loops in `ephyra::loops` track their own seeds.
 
 Shrinking is a step as well. `run.shrink()` runs the built-in driver on
 the failure whenever the loop likes, and `run.reproduces(&candidate)`
@@ -173,7 +183,10 @@ when the loop did nothing.
 Three loops ship in `ephyra::loops`, after the loops of Etna's
 PropLang: `fuzz` (feedback: coverage novelty), `target` (the property's
 `target` score) and `perf_fuzz` (how long the property took), each over a
-seed pool policy of your choice; the module documentation lists the pools
+seed pool policy of your choice. Fuel limits the number of iterations.
+The run's time budget can stop the search early. If the timeout expires,
+the loop reports `TimedOut` even on its last iteration. Neither limit
+interrupts an input in progress. The module documentation lists the pools
 and `loops::localize`. See
 [`examples/shipped_loops.rs`](https://github.com/datadog-labs/ephyra/blob/main/crates/ephyra/examples/shipped_loops.rs)
 and
@@ -205,19 +218,21 @@ fn parser_never_panics(input: String) {
 }
 ```
 
-The macro calls `finish` afterward, so shrinking, regressions and reports
-work as with the default search.
+After the search, the macro shrinks counterexamples, saves regressions and
+writes reports as `Run::finish` does. If the search returns `Err`, the test
+fails and the report includes a `search_error` warning. An otherwise passing
+run is `Aborted`. A counterexample still takes precedence.
 
 ## Finding many bugs in one run
 
 A run stops at its first failure. `Config::failures(n)` (or
 `EPHYRA_FAILURES=n`, or `#[ephyra::test(failures = n)]`) lets it go on
-until it has found `n` distinct failures or its tests or time run out.
-Failures are told apart by a signature: by default the panic location, a
-fixed `returned false`, or the error message with its numbers and quoted
-text blanked. A property names its own with `ephyra::signature(name)`,
-and `Config::signature(f)` names the failures the property did not; the
-property's name wins.
+until it has found `n` distinct failures or its tests or time run out;
+failing inputs count as tests, as passing ones do. Failures are told apart
+by a signature: by default the panic location, a fixed `returned false`, or
+the error message with its numbers and quoted text blanked. A property
+names its own with `ephyra::signature(name)`, and `Config::signature(f)`
+names the failures the property did not; the property's name wins.
 
 ```rust
 use ephyra::{check, gens, signature, Config};
@@ -246,12 +261,12 @@ report.assert_passed();
 
 Each new signature is shrunk while keeping its signature (a candidate that
 fails some other way is rejected), localized when it is the first and
-coverage is on, and remembered in the regressions file, so every one of
-them replays next time. Later failures with a signature already seen are
-only counted. The report keeps `failure` as the first one and lists all of
-them in `failures` (the JSON field of the same name); the text report adds
-a short block per further failure with its signature, counterexample,
-count and `EPHYRA_REPLAY` point.
+coverage is on, and remembered in the regressions file if it reproduced when
+rerun (one found by mutation, if its mutations rebuild it). Later failures
+with a signature already seen are only counted. The report keeps `failure`
+as the first one and lists all of them in `failures` (the JSON field of the
+same name); the text report adds a short block per further failure with its
+signature, counterexample, count and reproduction instructions.
 
 A loop written by hand collects failures the same way:
 `test` keeps the first failure of each new signature and the next
@@ -266,6 +281,7 @@ leaves `run.failure()` set, before calling `wants_more` again.
 | `EPHYRA_REPLAY=seed:iteration` | regenerate and test one input first |
 | `EPHYRA_SEED=N` | rerun the same search |
 | `EPHYRA_TESTS=N`, `EPHYRA_BUDGET_MS=N`, `EPHYRA_MAX_SIZE=N` | change the budget |
+| `EPHYRA_TIMEOUT_MS=N` | set the run timeout in milliseconds |
 | `EPHYRA_SHRINK=0` | report the original failing input |
 | `EPHYRA_FAILURES=N` | collect up to N distinct failures instead of stopping at the first |
 | `EPHYRA_TARGET_TESTS=N` | budget of the targeted phase |

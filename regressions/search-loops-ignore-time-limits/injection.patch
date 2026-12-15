@@ -1,0 +1,21 @@
+diff --git a/crates/ephyra/src/loops.rs b/crates/ephyra/src/loops.rs
+--- a/crates/ephyra/src/loops.rs
++++ b/crates/ephyra/src/loops.rs
+@@ -499,9 +499,5 @@
+         if !step(run, pool, &score, &useful) {
+             return;
+         }
+     }
+-    // The last iteration can exceed the timeout without another step to check it.
+-    if fuel > 0 && run.report().status == Status::Passed {
+-        run.timed_out();
+-    }
+ }
+diff --git a/crates/ephyra/src/runner/search.rs b/crates/ephyra/src/runner/search.rs
+--- a/crates/ephyra/src/runner/search.rs
++++ b/crates/ephyra/src/runner/search.rs
+@@ -61,3 +61,3 @@
+     pub(crate) fn out_of_time(&mut self) -> bool {
+-        self.timed_out() || self.over_budget()
++        false
+     }
