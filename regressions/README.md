@@ -52,6 +52,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`targeted-phase-ignores-discard-limit`](targeted-phase-ignores-discard-limit) | #102 | verdict-evidence | David R. MacIver | |
 | [`coverage-setup-uses-run-time`](coverage-setup-uses-run-time) | | verdict-time | Bruno Volpato | Bruno Volpato (#64) |
 | [`search-loops-ignore-time-limits`](search-loops-ignore-time-limits) | | verdict-time | Bruno Volpato | Bruno Volpato (#67) |
+| [`targeted-phase-ignores-budget`](targeted-phase-ignores-budget) | | verdict-time | (the default budget) | |
 | [`search-error-ignored`](search-error-ignored) | | verdict-return-value | Bruno Volpato | Bruno Volpato (#83) |
 | [`a-choice-runs-other-alternatives-hooks`](a-choice-runs-other-alternatives-hooks) | | shrink-support | (described in #70) | |
 | [`handled-panic-becomes-the-message`](handled-panic-becomes-the-message) | #58 | report-message | Doğaç Eldenk | |
@@ -104,7 +105,7 @@ These properties catch the injected bugs.
 - [`a_saved_failure_is_replayed_for_its_own_property_only`](../crates/ephyra/tests/replay_contract.rs)
   catches the replay bugs (the next eight), whatever drives the run that replays.
 - [`a_runs_verdict_matches_what_its_inputs_did`](../crates/ephyra/tests/verdict_contract.rs)
-  catches the verdict bugs (the next eight), including time limits and custom searches.
+  catches the verdict bugs (the next nine), including time limits and custom searches.
 - [`what_a_report_says_is_true`](../crates/ephyra/tests/report_contract.rs) catches the
   report bugs (the `report-*` rows, except `silent-passing-report`): of a failing report, its
   message, counterexample, replay point and seed, including discarded replays and mutation

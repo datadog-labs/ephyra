@@ -51,8 +51,8 @@ A bug fix comes with two tests and a record:
    (#46, #48, two causes of #59, mixed-up map entries, failures found by mutation, loops
    that skipped replay, and a discarded regression counted as replayed); and
    [`crates/ephyra/tests/verdict_contract.rs`](crates/ephyra/tests/verdict_contract.rs),
-   "a run's verdict matches what its inputs did", catches eight runner bugs (#42, #102,
-   three false passes or aborts, two broken time limits and an ignored search error); and
+   "a run's verdict matches what its inputs did", catches nine runner bugs (#42, #102,
+   three false passes or aborts, three broken time limits and an ignored search error); and
    [`crates/ephyra/tests/config_contract.rs`](crates/ephyra/tests/config_contract.rs),
    "each setting uses the last layer that names it", catches #45 for every setting; and
    [`crates/ephyra/tests/report_contract.rs`](crates/ephyra/tests/report_contract.rs),

@@ -17,6 +17,8 @@ All notable changes to `ephyra` are documented here. The format follows
   `EPHYRA_BUDGET_MS=none` turns the budget off, and the `reproduce:` line of a
   failure found by mutation says so, since a rerun from its seed has to reach
   the same iteration.
+  `verdict_contract` now runs `target` under slow clocks too, so its time-limit
+  clause covers the targeted phase (entry `targeted-phase-ignores-budget`).
 - `gens::one_of` and `gens::frequency` are combinators, like `map`: a value
   does not say which alternative produced it, so a choice has no shrinker,
   and mutation generates a fresh value from a fresh choice. They used to run
