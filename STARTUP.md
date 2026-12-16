@@ -97,9 +97,9 @@ If an uncalled function is missing from an integration test report, the linker m
 1. **Reproduce** the failure with the `reproduce:` line of the report.
    `EPHYRA_REPLAY` regenerates the input, provided the generator and its
    settings are unchanged. A failure found by mutation has only a seed:
-   rerun the search with it and the same configuration, and with a test
-   count rather than a time budget, which can stop the rerun before it gets
-   there. Put the shrunk counterexample in a plain test that fails on the
+   rerun the search with it and the same configuration, and without the
+   time budget (`EPHYRA_BUDGET_MS=none`, as the line says), which could stop
+   the rerun before it gets there. Put the shrunk counterexample in a plain test that fails on the
    unmodified code.
 2. **Triage** it:
 

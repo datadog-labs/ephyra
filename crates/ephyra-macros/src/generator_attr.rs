@@ -91,7 +91,7 @@ pub(crate) fn expand(args: Args, func: ItemFn) -> syn::Result<TokenStream> {
         #[ignore = "run by `ephyra check`"]
         fn #check() {
             let __report = ::ephyra::__check_generator(
-                &::ephyra::Config::default().tests(10_000).name(stringify!(#name)),
+                &::ephyra::Config::default().name(stringify!(#name)),
                 #name(),
                 #predicate,
                 #metrics,

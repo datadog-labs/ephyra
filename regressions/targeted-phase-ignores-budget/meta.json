@@ -1,0 +1,22 @@
+{
+ "id": "targeted-phase-ignores-budget",
+ "title": "A property that calls target() keeps being tested after the run's time budget is spent",
+ "class": "verdict-time",
+ "symptom": "non-termination",
+ "issue": null,
+ "cause": "the targeted phase checked the timeout and the discard limit but not the time budget, so it ran its target.tests mutations (100 000 by default) after the budget had stopped the random phase",
+ "reported_by": "found when the default budget was introduced",
+ "fixed_by": "this pull request",
+ "oracles": [
+  {
+   "target": "test:verdict_contract",
+   "name": "a_runs_verdict_matches_what_its_inputs_did"
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:stopping",
+   "name": "the_targeted_phase_keeps_the_runs_time_budget"
+  }
+ ]
+}

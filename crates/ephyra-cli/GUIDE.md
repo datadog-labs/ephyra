@@ -154,7 +154,8 @@ Run it from the package or workspace directory:
   a replay line), and a summary of `passed` / `FAILED` lines and remaining
   work ends the output.
 - `ephyra check NAME…` runs only those checks; `--tests N` changes the
-  inputs per check (smaller while iterating, the default 10,000 to finish);
+  inputs per check (smaller while iterating, the default 100,000, within a
+  minute, to finish);
   arguments after `--` go to cargo, e.g. `-- --features coverage` for coverage
   when the crate enables ephyra's `coverage` feature through one.
 

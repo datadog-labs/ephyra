@@ -44,7 +44,7 @@ Constructors in `gens`:
 | `ephyra::any::<T>()` | The `Arbitrary` default for std types and derived types. |
 
 **Size.** At iteration `i` the size is `floor(log2(i + 1))`, capped at
-`max_size` (100). With the default 10,000 tests it never exceeds 13, so
+`max_size` (100). With the default 100,000 tests it never exceeds 16, so
 `vec(x)` and `string()` without an explicit length stay short. Write
 `.len(0..=N)` or `string_len(c, 0..=N)` when long inputs matter.
 

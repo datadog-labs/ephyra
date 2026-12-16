@@ -1,0 +1,15 @@
+diff --git a/crates/ephyra/src/runner/search.rs b/crates/ephyra/src/runner/search.rs
+index db7663c..cb3e0a2 100644
+--- a/crates/ephyra/src/runner/search.rs
++++ b/crates/ephyra/src/runner/search.rs
+@@ -177,9 +177,7 @@ where
+             // The run's discard limit, `max_discard_ratio * tests`, on the run's discards:
+             // the phase used to count its own against its own budget, so a run could pass
+             // with many times the documented number of discards (#102).
+-            if self.timed_out_or_gave_up(self.report.discarded, self.config.tests)
+-                || self.over_budget()
+-            {
++            if self.timed_out_or_gave_up(self.report.discarded, self.config.tests) {
+                 break;
+             }
+             iterations += 1;

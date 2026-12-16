@@ -56,12 +56,14 @@ fn sorting_keeps_every_element(mut v: Vec<i32>) -> bool {
 `cargo test` runs it. A failure prints the shrunk counterexample and a line
 that reproduces it: `EPHYRA_REPLAY=<seed>:<iteration>` for a generated input,
 which reruns exactly that case while the generator is unchanged, or the seed
-of the search for one found by mutation. Failures are remembered in
+of the search for one found by mutation (with `EPHYRA_BUDGET_MS=none`, so that
+the time budget doesn't stop the rerun early). Failures are remembered in
 `.ephyra/regressions/`, those found by mutation with the mutations that made
 them, so the next run tries them first.
-Settings such as the number of tests (`EPHYRA_TESTS`), the seed (`EPHYRA_SEED`) or a
-time budget (`EPHYRA_BUDGET_MS`) can be changed from the environment without
-touching the code.
+A property runs 100,000 tests by default, within a one-minute time budget.
+Settings such as the number of tests (`EPHYRA_TESTS`), the seed (`EPHYRA_SEED`) or the
+time budget (`EPHYRA_BUDGET_MS`, `none` to turn it off) can be changed from the
+environment without touching the code.
 
 The `ephyra` command runs suites into one artifact directory, checks the
 generators it finds in the source, and serves a local page for exploring the

@@ -4,15 +4,15 @@ expression: text
 ---
 exit: 0
 --- stdout ---
-ephyra: ok, 10000 tests passed (9062 distinct, 0 discarded) in [time], seed 7
-  labels: empty 8%, long 12%
+ephyra: ok, 100000 tests passed (89142 distinct, 0 discarded) in [time], seed 7
+  labels: empty 6%, long 30%
   timing: property median [time], p90 [time], max [time]; generation median [time], p90 [time], max [time]
     slowest input: [input]
   sample (random, iteration 0, size 0): []
-  sample (random, iteration 8191, size 13): [455, -231, -539, 759, 469, -465, -480, -501, 133, -608]
-  sample (random, iteration 2917, size 11): [-507, -775]
-  sample (random, iteration 4090, size 11): []
-  sample (random, iteration 4343, size 12): [197, -548, -927, 442, -984, -32, -22, -994, 43]
+  sample (random, iteration 65535, size 16): [338, -613, 366, -359, -74, -567, 726, -308, -139, 122, -792, -731, -310, 662, -853, -262]
+  sample (random, iteration 54262, size 15): [-145, 500]
+  sample (random, iteration 50897, size 15): []
+  sample (random, iteration 69949, size 16): [-324, 506, -658, -668, -247, 345, 535, 749, -124, -234, 701, 55]
 ephyra: FAILED, property returned false
   counterexample: [1, 0]
   original:       [358, 131] (size 2, iteration 3)

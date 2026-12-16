@@ -976,7 +976,7 @@ fn expand_test(args: Punctuated<Meta, Token![,]>, func: ItemFn) -> syn::Result<T
                 #inner
                 let __config: ::ephyra::Config = #config;
                 let __report = ::ephyra::__check_strategy(
-                    &__config.tests(10_000).name(stringify!(#name)),
+                    &__config.tests(::ephyra::Config::default().tests).name(stringify!(#name)),
                     #generator,
                     #property,
                     #metrics,

@@ -162,7 +162,9 @@ where
     }
 
     /// The targeted phase: mutate the best-scoring inputs to push the score
-    /// up, looking for a failure along the way.
+    /// up, looking for a failure along the way. It shares the run's time
+    /// budget: once the budget is spent it tests no more inputs, as the
+    /// random phase does, so a budget the random phase used up leaves it none.
     pub(super) fn targeted_search(&mut self) {
         if self.pool.is_empty() {
             return;
@@ -175,7 +177,9 @@ where
             // The run's discard limit, `max_discard_ratio * tests`, on the run's discards:
             // the phase used to count its own against its own budget, so a run could pass
             // with many times the documented number of discards (#102).
-            if self.timed_out_or_gave_up(self.report.discarded, self.config.tests) {
+            if self.timed_out_or_gave_up(self.report.discarded, self.config.tests)
+                || self.over_budget()
+            {
                 break;
             }
             iterations += 1;

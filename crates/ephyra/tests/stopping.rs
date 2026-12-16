@@ -208,6 +208,33 @@ fn replayed_regressions_do_not_use_up_the_tests() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The time budget bounds the targeted phase too: a property that calls `target` and
+/// spends the budget in its first inputs is tested no further. The targeted phase used to
+/// run its `target.tests` inputs whatever the time.
+#[test]
+fn the_targeted_phase_keeps_the_runs_time_budget() {
+    let mut config = Config::default()
+        .seed(3)
+        .tests(5)
+        .budget(std::time::Duration::from_millis(50))
+        .no_regressions();
+    // Few, so that a targeted phase that ignores the budget fails this in a second.
+    config.target.tests = 50;
+    let tested = std::cell::Cell::new(0u32);
+    let report = check(&config, ephyra::gens::int(0u32..=1000), |x: u32| {
+        tested.set(tested.get() + 1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        ephyra::target(f64::from(x));
+        true
+    });
+    assert!(report.stopped_by_budget, "{report}");
+    assert!(
+        tested.get() <= 4,
+        "{} inputs tested within a 50 ms budget at 20 ms each",
+        tested.get()
+    );
+}
+
 /// #102: the targeted phase gave up only past its own budget, so a property that called
 /// `target` passed with 129 discards under a limit of 10.
 #[test]

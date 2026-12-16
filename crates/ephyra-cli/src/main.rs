@@ -45,7 +45,7 @@ fn usage(code: i32) -> ! {
          `visualize` serves those artifacts on 127.0.0.1:PORT (default 7878) and can\n\
          discover or rerun tests.\n\n\
          --list              print what `check` found, without building\n\
-         --tests N           inputs per check (default 10000)\n\
+         --tests N           inputs per check (default 100000, within a minute)\n\
          --cargo-args ARGS   extra arguments for every cargo run from the visualization\n\
          --no-instrument     do not add -C instrument-coverage to the rustc flags\n\
          --target-dir DIR    CARGO_TARGET_DIR (default: environment, else target/cov)\n\

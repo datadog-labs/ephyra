@@ -181,14 +181,13 @@ fn draw_case(g: &mut Source) -> Case {
     };
     if case.clock != Clock::Plain {
         // The time limits are the clock's. Slow inputs pass or discard, so that no shrinking
-        // (which no limit stops) runs them again, and do not steer a targeted phase (which
-        // has a budget of its own).
+        // (which no limit stops) runs them again. They may still call `target`: the
+        // targeted phase keeps the run's time limits like the random phase.
         case.zero_budget = false;
         case.filtered = None;
         case.tests = case.tests.min(10);
     }
     if matches!(case.clock, Clock::SlowTimeout | Clock::SlowBudget) {
-        case.target = false;
         for o in &mut case.outcomes {
             if matches!(o, Outcome::Fail | Outcome::Panic) {
                 *o = Outcome::Pass;
@@ -206,6 +205,9 @@ fn config(case: &Case) -> Config {
         .max_discard_ratio(case.ratio)
         .failures(case.failures)
         .no_regressions();
+    // A few hundred mutations show the targeted phase's verdicts; its default
+    // (100 000) would make every case that calls `target` slow.
+    config.target.tests = 256;
     if case.zero_budget {
         config = config.budget(Duration::ZERO);
     }

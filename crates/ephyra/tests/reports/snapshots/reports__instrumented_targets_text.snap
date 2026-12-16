@@ -2,20 +2,20 @@
 source: crates/ephyra/tests/reports/main.rs
 expression: report.to_string()
 ---
-ephyra: ok, 456 tests passed (169 distinct, 0 discarded) in [time], seed 24301
-  guided search: 256 mutated inputs from coverage-novel seeds
+ephyra: ok, 100200 tests passed (201 distinct, 0 discarded) in [time], seed 24301
+  guided search: 100000 mutated inputs from coverage-novel seeds
   coverage: 2 of 3 functions in `reports::planted` reached, 5 of 5 counters
   never reached: reports::planted::never_called
-  target tests/reports/planted.rs:14: never reached; `reports::planted::classify` entered by 456 inputs
-  target tests/reports/planted.rs:9-10: hit by 456 inputs (first at input 1)
+  target tests/reports/planted.rs:14: never reached; `reports::planted::classify` entered by 100200 inputs
+  target tests/reports/planted.rs:9-10: hit by 100200 inputs (first at input 1)
   target tests/reports/planted.rs:24: never reached; `reports::planted::never_called` entered by 0 inputs
   timing: property median [time], p90 [time], max [time]; generation median [time], p90 [time], max [time]
     slowest input: [input]
   sample (random, iteration 0, size 0): -80
-  sample (mutation, iteration 255, size 8): 68
-  sample (mutation, iteration 253, size 7): -85
-  sample (mutation, iteration 372, size 8): 65
-  sample (mutation, iteration 426, size 8): 30
-  warning [coverage_target_missed]: target tests/reports/planted.rs:14 was never reached: `reports::planted::classify` was entered by 456 inputs that took other branches
+  sample (mutation, iteration 65535, size 16): -65
+  sample (mutation, iteration 86237, size 16): -11
+  sample (mutation, iteration 78475, size 16): 76
+  sample (explore, iteration 62666, size 15): 35
+  warning [coverage_target_missed]: target tests/reports/planted.rs:14 was never reached: `reports::planted::classify` was entered by 100200 inputs that took other branches
   warning [coverage_target_missed]: target tests/reports/planted.rs:24 was never reached: `reports::planted::never_called` was never entered
-  warning [low_distinct_inputs]: only 37% of generated inputs were distinct and the last new one appeared at input 454; the generator's space is small or max_size (100) is too low
+  warning [low_distinct_inputs]: only 0% of generated inputs were distinct and the last new one appeared at input 2059; the generator's space is small or max_size (100) is too low

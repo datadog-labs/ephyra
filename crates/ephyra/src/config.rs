@@ -38,7 +38,7 @@
 //! | `EPHYRA_SEED` | `seed` |
 //! | `EPHYRA_MAX_SIZE` | `max_size` |
 //! | `EPHYRA_MAX_DISCARD_RATIO` | `max_discard_ratio` |
-//! | `EPHYRA_BUDGET_MS` | `budget_ms` |
+//! | `EPHYRA_BUDGET_MS` | `budget_ms` (`none` turns it off) |
 //! | `EPHYRA_TIMEOUT_MS` | `timeout_ms` |
 //! | `EPHYRA_FILTER_MAX_ATTEMPTS` | `filter_max_attempts` |
 //! | `EPHYRA_NAME` | `name` |
@@ -112,13 +112,17 @@ impl FromStr for ReplayPoint {
 #[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize), serde(default))]
 pub struct Config {
     /// Number of passing tests required before the property is considered
-    /// to hold. Discarded inputs do not count. Default 10 000.
+    /// to hold. Discarded inputs do not count. Default 100 000, within the
+    /// [time budget](Self::budget_ms).
     pub tests: u64,
-    /// Time budget in milliseconds for the random phase and the search
-    /// [`loops`](crate::loops) (`fuzz`, `target` and `perf_fuzz`). They share
-    /// the same budget, starting after coverage setup. Even a zero budget
-    /// allows the run to try one input. The report says if the budget
-    /// stopped the search early. Default none.
+    /// Time budget in milliseconds for the search: the random phase, the
+    /// targeted phase and the search [`loops`](crate::loops) (`fuzz`, `target`
+    /// and `perf_fuzz`). They share the same budget, starting after coverage
+    /// setup. Even a zero budget allows the run to try one input; once it is
+    /// spent, no phase tests another, so a slow random phase can leave the
+    /// targeted phase no time. The report says if the budget stopped the
+    /// search early; the run still passes if no input failed. Replay and shrinking have their own limits.
+    /// `None` runs until the test limits. Default 60 000 (one minute).
     pub budget_ms: Option<u64>,
     /// Seed for the run. `None` picks a fresh random seed; the seed actually
     /// used is always in the report.
@@ -237,7 +241,8 @@ pub struct ShrinkConfig {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize), serde(default))]
 pub struct TargetConfig {
-    /// Mutated inputs to try. `0` disables the targeted phase. Default 256.
+    /// Mutated inputs to try. `0` disables the targeted phase. Default
+    /// 100 000, within the run's [time budget](Config::budget_ms).
     pub tests: u64,
     /// Best-scoring inputs kept as mutation seeds. Default 8.
     pub pool_size: usize,
@@ -444,8 +449,8 @@ pub struct ReportConfig {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            tests: 10_000,
-            budget_ms: None,
+            tests: 100_000,
+            budget_ms: Some(60_000),
             seed: None,
             max_size: 100,
             max_discard_ratio: 10.0,
@@ -481,7 +486,7 @@ impl ShrinkConfig {
 
 impl Default for TargetConfig {
     fn default() -> Self {
-        TargetConfig { tests: 256, pool_size: 8, energy: 16, explore: 0.1 }
+        TargetConfig { tests: 100_000, pool_size: 8, energy: 16, explore: 0.1 }
     }
 }
 
@@ -705,6 +710,7 @@ impl Config {
                 "EPHYRA_SEED" => set!(int, |n| self.seed = Some(n)),
                 "EPHYRA_MAX_SIZE" => set!(int, |n| self.max_size = n),
                 "EPHYRA_MAX_DISCARD_RATIO" => set!(number, |n| self.max_discard_ratio = n),
+                "EPHYRA_BUDGET_MS" if value == "none" => self.budget_ms = None,
                 "EPHYRA_BUDGET_MS" => set!(int, |n| self.budget_ms = Some(n)),
                 "EPHYRA_TIMEOUT_MS" => set!(int, |n| self.timeout_ms = Some(n)),
                 "EPHYRA_FILTER_MAX_ATTEMPTS" => {
