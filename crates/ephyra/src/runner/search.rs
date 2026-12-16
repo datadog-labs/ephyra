@@ -136,13 +136,13 @@ where
         }
         let guided = self.guided();
         let by_score = tested.score.is_some_and(|s| self.pool.improves(s));
-        if by_score {
-            self.note_seed(&value);
-            self.pool.add(value, tested.score.unwrap_or(0.0));
-            true
-        } else if tested.novel() && guided {
+        if tested.novel() && guided {
             self.note_seed(&value);
             self.pool.add_forced(value, tested.score.unwrap_or(0.0));
+            true
+        } else if by_score {
+            self.note_seed(&value);
+            self.pool.add(value, tested.score.unwrap_or(0.0));
             true
         } else {
             false
