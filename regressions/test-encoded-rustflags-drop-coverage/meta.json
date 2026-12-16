@@ -1,0 +1,24 @@
+{
+ "id": "test-encoded-rustflags-drop-coverage",
+ "title": "With `CARGO_ENCODED_RUSTFLAGS` exported, `ephyra test` builds without coverage instrumentation",
+ "class": "cli-run",
+ "symptom": "wrong-result",
+ "issue": null,
+ "cause": "The CLI added `-C instrument-coverage` through `RUSTFLAGS`, which cargo ignores when `CARGO_ENCODED_RUSTFLAGS` is set, so the build had the exported flags but no instrumentation.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #89",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #89",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:agrees_with_cargo",
+   "name": "ephyra_test_and_check_act_as_cargo_builds_and_runs"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:test_workflow",
+   "name": "builds_add_instrumentation_to_the_flags_cargo_uses"
+  }
+ ]
+}

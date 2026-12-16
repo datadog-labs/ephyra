@@ -1,0 +1,24 @@
+{
+ "id": "check-misses-non-lib-crate-types",
+ "title": "`ephyra check` skips a library whose first crate type is not `lib` or `rlib`, and passes",
+ "class": "cli-run",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "The source index read only targets whose first kind was `lib`, `rlib` or `test`. Cargo lists a library's crate types as its kinds in manifest order, so with `crate-type = [\"cdylib\", \"rlib\"]`, a `staticlib` first, a `dylib` or a proc macro, the library's generators were never found, nothing was checked, and the command exited 0.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #86",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #86",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:agrees_with_cargo",
+   "name": "ephyra_test_and_check_act_as_cargo_builds_and_runs"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:check_workflow",
+   "name": "check_runs_the_checks_of_every_library_kind"
+  }
+ ]
+}

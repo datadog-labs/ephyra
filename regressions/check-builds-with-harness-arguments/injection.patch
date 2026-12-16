@@ -1,0 +1,13 @@
+diff --git a/crates/ephyra-cli/src/check.rs b/crates/ephyra-cli/src/check.rs
+index 5577228..e49bb91 100644
+--- a/crates/ephyra-cli/src/check.rs
++++ b/crates/ephyra-cli/src/check.rs
+@@ -166,7 +166,7 @@ fn run_group(
+ ) -> io::Result<()> {
+     let first = entries[0];
+     // Cargo only builds the binary. Each check runs with its own harness options.
+-    let (given, _) = serve::split_args(&options.run.cargo_args);
++    let given = &options.run.cargo_args[..];
+     let (cargo_args, notes) = serve::cargo_args_for(Some(&first.package), given, members);
+     for note in notes {
+         println!("{note}");

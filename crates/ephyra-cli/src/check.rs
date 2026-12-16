@@ -103,8 +103,11 @@ pub fn run(options: &Options) -> io::Result<Outcome> {
                 groups.entry(key).or_default().push(entry);
             }
         }
-        for entries in groups.values() {
-            run_group(options, &members, entries, &mut passed, &mut failed)?;
+        if !groups.is_empty() {
+            let env = serve::run_env(&options.run, &|line| println!("{line}"));
+            for entries in groups.values() {
+                run_group(options, &members, &env, entries, &mut passed, &mut failed)?;
+            }
         }
     }
 
@@ -156,17 +159,18 @@ fn list(index: &Index) {
 fn run_group(
     options: &Options,
     members: &[Member],
+    env: &[(String, String)],
     entries: &[&Entry],
     passed: &mut Vec<String>,
     failed: &mut Vec<String>,
 ) -> io::Result<()> {
     let first = entries[0];
-    let (cargo_args, notes) =
-        serve::cargo_args_for(Some(&first.package), &options.run.cargo_args, members);
+    // Cargo only builds the binary. Each check runs with its own harness options.
+    let (given, _) = serve::split_args(&options.run.cargo_args);
+    let (cargo_args, notes) = serve::cargo_args_for(Some(&first.package), given, members);
     for note in notes {
         println!("{note}");
     }
-    let env = serve::run_env(&options.run);
     std::fs::create_dir_all(&options.run.dir)?;
     let mut build = vec!["test".to_string(), "-p".to_string(), first.package.clone()];
     build.extend(target_selector(&first.target));
@@ -180,7 +184,8 @@ fn run_group(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()?;
-    let executable = serve::parse_artifacts(&String::from_utf8_lossy(&output.stdout))
+    let (artifacts, dylib_dirs) = serve::parse_artifacts(&String::from_utf8_lossy(&output.stdout));
+    let executable = artifacts
         .into_iter()
         .find(|artifact| {
             artifact.test && artifact.package == first.package && artifact.name == first.target.name
@@ -193,7 +198,7 @@ fn run_group(
         }
         return Ok(());
     };
-    let listed = serve::list_tests(&executable)?;
+    let listed = serve::list_tests(&executable, &dylib_dirs)?;
     for entry in entries {
         let Some(test) = find_test(&listed, entry) else {
             failed.push(format!(
@@ -204,7 +209,7 @@ fn run_group(
             continue;
         };
         println!("\n== checking {entry}: {}", entry.kind.describe());
-        let mut command = Command::new(&executable);
+        let mut command = serve::test_binary(&executable, &dylib_dirs);
         command
             .args([test.as_str(), "--exact", "--ignored", "--nocapture"])
             .envs(env.iter().cloned())

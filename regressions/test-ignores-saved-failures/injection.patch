@@ -1,0 +1,12 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index 5bacfc7..a996745 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -725,6 +725,7 @@ pub(crate) fn run_env(options: &Options, say: &dyn Fn(String)) -> Vec<(String, S
+         ("EPHYRA_COVERAGE_HTML".to_string(), dir.join("coverage").display().to_string()),
+         ("EPHYRA_COVERAGE_TARGETS".to_string(), dir.join("targets.jsonl").display().to_string()),
+         ("EPHYRA_OBSERVATIONS".to_string(), dir.join("observations").display().to_string()),
++        ("EPHYRA_REGRESSIONS_DIR".to_string(), dir.join("regressions").display().to_string()),
+         ("EPHYRA_REPORT_JSON".to_string(), dir.join("reports.jsonl").display().to_string()),
+         ("RUST_TEST_THREADS".to_string(), "1".to_string()),
+         ("CARGO_TERM_COLOR".to_string(), "never".to_string()),

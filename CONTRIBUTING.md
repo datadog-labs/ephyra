@@ -66,9 +66,14 @@ A bug fix comes with two tests and a record:
    spelling of the attributes", catches four (#125, and `extern crate`, relative paths and
    globs it missed); and
    [`crates/ephyra-cli/src/serve.rs`](crates/ephyra-cli/src/serve.rs), "a run runs only
-   what it names" and "only this server is answered", catch seven `ephyra visualize` bugs
-   (names passed as flags, a harness option that widened the test filter, packages outside
-   the workspace, any host, any local port, repeated headers, and framing). Extend an existing
+   what it names" and "only this server is answered", catch eight `ephyra visualize` bugs
+   (names passed as flags, two harness options that widened the test filter, packages outside
+   the workspace, any host, any local port, repeated headers, and framing); and
+   [`crates/ephyra-cli/tests/agrees_with_cargo.rs`](crates/ephyra-cli/tests/agrees_with_cargo.rs),
+   "`ephyra test` and `check` act as cargo builds and runs", catches six (libraries whose
+   first crate type is not `lib`, shared libraries a test loads, harness arguments in
+   `check`'s build, saved failures not replayed, configured rustflags dropped, and coverage
+   lost under `CARGO_ENCODED_RUSTFLAGS`). Extend an existing
    property when the bug is in its class, rather than adding a new one.
 2. **A narrow regression test** for the reported case, next to the code. It is fast and
    pins the exact input.

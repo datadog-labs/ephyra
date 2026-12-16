@@ -1,0 +1,16 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index 5bacfc7..cf6770d 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -690,11 +690,6 @@ fn run_args(
+             }
+             exact |= arg == "--exact";
+             args.push(arg.clone());
+-            // A skip filter or log path can itself be `--` or `--exact`.
+-            if matches!(arg.as_str(), "--skip" | "--logfile") {
+-                let value = harness.next().ok_or_else(|| format!("{arg} needs a value"))?;
+-                args.push(value.clone());
+-            }
+         }
+         if !exact {
+             args.push("--exact".into());

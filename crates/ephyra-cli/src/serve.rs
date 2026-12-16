@@ -22,11 +22,11 @@
 //!
 //! Runs repeat the command the report's [`RunSpec`] records, in the
 //! environment `run_env` builds: every artifact path pointed into the
-//! directory, `-C instrument-coverage` unless `--no-instrument`, and
-//! [`Options::resolved_target_dir`]. Start the server inside the workspace
-//! so `--package` resolves. "Discover tests" builds the test binaries with
-//! `cargo test --no-run --message-format=json` and lists their tests with
-//! `--list`, into `tests.json`.
+//! directory, the project's rustc flags with `-C instrument-coverage` unless
+//! `--no-instrument`, and [`Options::resolved_target_dir`]. Start the server
+//! inside the workspace so `--package` resolves. "Discover tests" builds the
+//! test binaries with `cargo test --no-run --message-format=json` and lists
+//! their tests with `--list`, into `tests.json`.
 //!
 //! The server binds to `127.0.0.1` only and speaks plain HTTP/1.1 from
 //! the standard library. Each request must have one `Host` naming
@@ -72,6 +72,7 @@ use std::{
         Arc,
         Mutex,
         MutexGuard,
+        OnceLock,
         atomic::{
             AtomicBool,
             Ordering,
@@ -110,7 +111,7 @@ pub struct Options {
     pub port: u16,
     /// Extra arguments for every cargo invocation, e.g. `--features coverage`.
     pub cargo_args: Vec<String>,
-    /// Append `-C instrument-coverage` to `RUSTFLAGS` for runs. Default true.
+    /// Add `-C instrument-coverage` to Cargo's rustc flags. Defaults to true.
     pub instrument: bool,
     /// `CARGO_TARGET_DIR` for runs. Default: the environment's, else
     /// `target/cov`, so instrumented builds do not evict the normal ones.
@@ -253,13 +254,21 @@ pub(crate) struct Member {
     pub targets: Vec<Target>,
 }
 
-/// A build target of a package: its first kind (`lib`, `test`, `bin`, ...),
-/// its name and its root source file.
+/// A build target of a package: its first kind (`test`, `bin`, ..., or a
+/// crate type such as `lib` or `cdylib`), its name and its root source file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Target {
     pub kind: String,
     pub name: String,
     pub src_path: PathBuf,
+}
+
+impl Target {
+    /// Whether it is the package's library. Cargo gives a library its crate
+    /// types as kinds, in manifest order, so the first can be any of them.
+    pub(crate) fn is_library(&self) -> bool {
+        !matches!(self.kind.as_str(), "bin" | "example" | "test" | "bench" | "custom-build")
+    }
 }
 
 /// The workspace's packages, from `cargo metadata` run in the current
@@ -630,8 +639,8 @@ fn run_command(
     Ok((args, notes))
 }
 
-/// Split at the end of options for Cargo or the test harness.
-fn split_args(args: &[String]) -> (&[String], &[String]) {
+/// Split Cargo arguments from those forwarded to the test harness or example.
+pub(crate) fn split_args(args: &[String]) -> (&[String], &[String]) {
     match args.iter().position(|arg| arg == "--") {
         Some(i) => (&args[..i], &args[i + 1..]),
         None => (args, &[]),
@@ -672,14 +681,26 @@ fn run_args(
     };
     args.extend_from_slice(extra);
     if let Some(test) = spec.filter(|s| s.kind != "example").and_then(|s| s.test.as_deref()) {
-        let (options, filters) = split_args(forwarded);
         args.push("--".into());
-        args.extend_from_slice(options);
-        if !options.iter().any(|arg| arg == "--exact") {
+        let mut harness = forwarded.iter();
+        let mut exact = false;
+        while let Some(arg) = harness.next() {
+            if arg == "--" {
+                break;
+            }
+            exact |= arg == "--exact";
+            args.push(arg.clone());
+            // A skip filter or log path can itself be `--` or `--exact`.
+            if matches!(arg.as_str(), "--skip" | "--logfile") {
+                let value = harness.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                args.push(value.clone());
+            }
+        }
+        if !exact {
             args.push("--exact".into());
         }
         args.push("--".into());
-        args.extend_from_slice(filters);
+        args.extend(harness.cloned());
         args.push(test.to_string());
     } else if !forwarded.is_empty() {
         args.push("--".into());
@@ -693,8 +714,10 @@ pub(crate) fn absolute(path: &Path, base: &Path) -> PathBuf {
     if path.is_absolute() { path.to_path_buf() } else { base.join(path) }
 }
 
-/// The environment every run gets, as `(name, value)` for the log.
-pub(crate) fn run_env(options: &Options) -> Vec<(String, String)> {
+/// The environment every run gets, as `(name, value)` for the log. Saved
+/// failures are part of the project, not artifacts of a run, so they stay
+/// where `cargo test` keeps them. `say` reports Cargo lock waits and warnings.
+pub(crate) fn run_env(options: &Options, say: &dyn Fn(String)) -> Vec<(String, String)> {
     // An unknown working directory leaves the paths relative, as given.
     let cwd = std::env::current_dir().unwrap_or_default();
     let dir = absolute(&options.dir, &cwd);
@@ -702,13 +725,11 @@ pub(crate) fn run_env(options: &Options) -> Vec<(String, String)> {
         ("EPHYRA_COVERAGE_HTML".to_string(), dir.join("coverage").display().to_string()),
         ("EPHYRA_COVERAGE_TARGETS".to_string(), dir.join("targets.jsonl").display().to_string()),
         ("EPHYRA_OBSERVATIONS".to_string(), dir.join("observations").display().to_string()),
-        ("EPHYRA_REGRESSIONS_DIR".to_string(), dir.join("regressions").display().to_string()),
         ("EPHYRA_REPORT_JSON".to_string(), dir.join("reports.jsonl").display().to_string()),
         ("RUST_TEST_THREADS".to_string(), "1".to_string()),
         ("CARGO_TERM_COLOR".to_string(), "never".to_string()),
     ];
     if options.instrument {
-        env.push(("RUSTFLAGS".to_string(), rustflags(true)));
         env.push(("EPHYRA_PROFRAW_DIR".to_string(), dir.join("profraw").display().to_string()));
     }
     env.push((
@@ -716,25 +737,194 @@ pub(crate) fn run_env(options: &Options) -> Vec<(String, String)> {
         absolute(&options.resolved_target_dir(), &cwd).display().to_string(),
     ));
     env.extend(options.environment.iter().cloned());
+    if options.instrument
+        && let Some(variable) = instrumented_rustflags(options, &dir, say)
+    {
+        env.retain(|(name, _)| *name != variable.0);
+        env.push(variable);
+    }
     env
 }
 
-/// The inherited `RUSTFLAGS`, with `-C instrument-coverage` appended when
-/// `instrument` is set and it is not already there.
-pub(crate) fn rustflags(instrument: bool) -> String {
-    let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
-    if instrument && !flags.contains("instrument-coverage") {
-        if !flags.is_empty() {
-            flags.push(' ');
-        }
-        flags.push_str("-C instrument-coverage");
+/// Preserve Cargo's flag precedence when adding instrumentation.
+fn instrumented_rustflags(
+    options: &Options,
+    dir: &Path,
+    say: &dyn Fn(String),
+) -> Option<(String, String)> {
+    let exported = |name: &str| {
+        let given = options.environment.iter().rev().find(|(given, _)| given == name);
+        given.map(|(_, value)| value.clone()).or_else(|| std::env::var(name).ok())
+    };
+    let encoded = exported("CARGO_ENCODED_RUSTFLAGS");
+    let flags = match (&encoded, exported("RUSTFLAGS")) {
+        (Some(flags), _) => Some(decoded(flags)),
+        (None, Some(flags)) => {
+            let flags = flags.split(' ').map(str::trim).filter(|flag| !flag.is_empty());
+            Some(flags.map(String::from).collect())
+        },
+        (None, None) => configured_rustflags(options, dir, say),
+    };
+    let Some(mut flags) = flags else {
+        // Setting either variable here would hide configured flags and could skip tests.
+        say("warning: could not resolve Cargo's rustflags. \
+             Running without adding coverage instrumentation."
+            .into());
+        return None;
+    };
+    // The last setting wins, even if an earlier flag disabled coverage.
+    let coverage = ["-C", "instrument-coverage"].map(String::from);
+    if !flags.ends_with(&coverage) {
+        flags.extend(coverage);
     }
-    flags
+    // Cargo splits `RUSTFLAGS` at spaces and ignores it if the encoded variable is set.
+    let spaced = |flag: &String| flag.is_empty() || flag.contains(char::is_whitespace);
+    if encoded.is_some() || flags.iter().any(spaced) {
+        Some(("CARGO_ENCODED_RUSTFLAGS".to_string(), flags.join("\x1f")))
+    } else {
+        Some(("RUSTFLAGS".to_string(), flags.join(" ")))
+    }
+}
+
+/// The flags in a `CARGO_ENCODED_RUSTFLAGS` value.
+fn decoded(flags: &str) -> Vec<String> {
+    if flags.is_empty() {
+        return Vec::new();
+    }
+    flags.split('\x1f').map(String::from).collect()
+}
+
+/// Cargo supplies the resolved flags to build scripts. Hex encoding preserves
+/// whitespace and separators in the line-based build script output.
+const PROBE: [(&str, &str); 4] = [
+    (
+        "Cargo.toml",
+        "[package]\nname = \"ephyra-rustflags\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+         [lib]\npath = \"lib.rs\"\n\n[workspace]\n",
+    ),
+    (
+        "build.rs",
+        r#"//! Written by `ephyra`, to see which rustc flags cargo uses.
+
+fn main() {
+    println!("cargo::rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
+    print!("cargo::rustc-env=EPHYRA_RUSTFLAGS=");
+    for byte in std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap().bytes() {
+        print!("{byte:02x}");
+    }
+    println!();
+}
+"#,
+    ),
+    ("lib.rs", "//! Empty: a package needs a target.\n"),
+    (".gitignore", "*\n"),
+];
+
+/// Ask Cargo to resolve the configuration for the requested targets.
+/// One environment variable can only represent flags shared by all targets.
+fn configured_rustflags(
+    options: &Options,
+    dir: &Path,
+    say: &dyn Fn(String),
+) -> Option<Vec<String>> {
+    // Let Cargo create the target directory so it can mark it as a cache.
+    let probe = dir.join("rustflags");
+    if !probe.exists() {
+        // Publish the complete package at once if other runs share this directory.
+        fs::create_dir_all(dir).ok()?;
+        let pending = dir.join(format!("rustflags.{}", std::process::id()));
+        fs::create_dir(&pending).ok()?;
+        let installed = PROBE
+            .iter()
+            .try_for_each(|(name, text)| fs::write(pending.join(name), text))
+            .and_then(|()| fs::rename(&pending, &probe));
+        if installed.is_err() {
+            let _ = fs::remove_dir_all(&pending);
+        }
+    }
+    for (name, text) in PROBE {
+        let path = probe.join(name);
+        if !fs::read_to_string(&path).is_ok_and(|written| written == text) {
+            say(format!(
+                "  cannot reuse {}. Choose another artifact directory with --dir.",
+                path.display()
+            ));
+            return None;
+        }
+    }
+    // Cargo reads configuration from the working directory. Keep the probe's
+    // lockfile separate from the project's, and its compiled build script in
+    // the run's target directory. The artifact directory may come from elsewhere.
+    let target_dir = options.resolved_target_dir();
+    let own = |key: &str, path: &Path| {
+        Some(["--config".to_string(), format!("{key}={}", Value::from(path.to_str()?))])
+    };
+    let mut cargo = Command::new(&options.cargo)
+        .args(["check", "--message-format=json", "--manifest-path"])
+        .arg(probe.join("Cargo.toml"))
+        .args(configuration_args(&options.cargo_args))
+        .args(own("resolver.lockfile-path", &options.dir.join("rustflags/Cargo.lock"))?)
+        .args(own("build.build-dir", &target_dir)?)
+        .envs(options.environment.iter().cloned())
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let stdout = cargo.stdout.take()?;
+    let messages = thread::spawn(move || io::read_to_string(stdout));
+    for line in BufReader::new(cargo.stderr.take()?).lines().map_while(Result::ok) {
+        if line.contains("waiting for file lock") {
+            say(line);
+        }
+    }
+    let status = cargo.wait().ok()?;
+    let messages = messages.join().ok()?.ok()?;
+    if !status.success() {
+        return None;
+    }
+    let mut flags = messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        // Cargo can build the standard library too, and run its build scripts.
+        .filter(|message| message["env"][0][0] == "EPHYRA_RUSTFLAGS")
+        .map(|message| message["env"][0][1].as_str().and_then(from_hex));
+    let first = flags.next()??;
+    flags.all(|other| other.as_ref() == Some(&first)).then(|| decoded(&first))
+}
+
+fn from_hex(text: &str) -> Option<String> {
+    let bytes = (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Forward target and configuration options and honor network restrictions.
+fn configuration_args(args: &[String]) -> Vec<String> {
+    let (args, _) = split_args(args);
+    let mut selected = Vec::new();
+    // Even a frozen project build may need to create the probe's own lockfile.
+    if args.iter().any(|arg| arg == "--offline" || arg == "--frozen") {
+        selected.push("--offline".to_string());
+    }
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--target" || arg == "--config" {
+            selected.push(arg.clone());
+            selected.extend(args.next().cloned());
+        } else if arg.starts_with("--target=") || arg.starts_with("--config=") {
+            selected.push(arg.clone());
+        }
+    }
+    selected
 }
 
 /// Run `cargo test` in the foreground with reports, observations, coverage
-/// pages, targets and regressions routed through [`Options::dir`]. Extra
-/// cargo and test-harness arguments come from [`Options::cargo_args`].
+/// pages and targets routed through [`Options::dir`]. Extra cargo and
+/// test-harness arguments come from [`Options::cargo_args`].
 ///
 /// This is the non-HTTP half of the local workflow used by the `ephyra
 /// test` command. The child inherits stdin, stdout and stderr.
@@ -743,7 +933,7 @@ pub fn run_tests(options: &Options) -> io::Result<std::process::ExitStatus> {
     Command::new(&options.cargo)
         .arg("test")
         .args(&options.cargo_args)
-        .envs(run_env(options))
+        .envs(run_env(options, &|line| println!("{line}")))
         .status()
 }
 
@@ -777,17 +967,10 @@ fn start_run(
     {
         return Err(Problem(409, format!("`{}` is still running", log.name)));
     }
+    fs::create_dir_all(state.dir())
+        .map_err(|e| Problem(500, format!("could not create {}: {e}", state.dir().display())))?;
     let id = slot.as_ref().map_or(1, |log| log.id + 1);
-    let env = run_env(&state.options);
     let display = command_line(&state.options.cargo, &args);
-    let mut child = Command::new(&state.options.cargo)
-        .args(&args)
-        .envs(env.iter().cloned())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not start `{display}`: {e}"))?;
     let mut log = RunLog {
         id,
         name: name.to_string(),
@@ -799,15 +982,33 @@ fn start_run(
         dropped: 0,
     };
     log.push(format!("$ {display}"));
-    log.push(format!(
-        "  with {}",
-        env.iter().map(|(k, v)| format!("{k}={}", shell_quote(v))).collect::<Vec<_>>().join(" ")
-    ));
     for note in notes {
         log.push(note);
     }
     *slot = Some(log);
     drop(slot);
+
+    // Cargo can keep this waiting: the run is in the log by now.
+    let env = run_env(&state.options, &|line| push_line(state, id, line));
+    let with = env
+        .iter()
+        // Encoded rustflags have a separator that does not show.
+        .map(|(k, v)| format!("{k}={}", shell_quote(&v.replace('\x1f', "\\x1f"))))
+        .collect::<Vec<_>>()
+        .join(" ");
+    push_line(state, id, format!("  with {with}"));
+    let mut child = Command::new(&state.options.cargo)
+        .args(&args)
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            let error = format!("could not start `{display}`: {e}");
+            finish_run(state, id, None, error.clone());
+            error
+        })?;
 
     let err_thread = pump(state, id, child.stderr.take(), false);
     let out_thread = pump(state, id, child.stdout.take(), on_stdout.is_some());
@@ -819,19 +1020,25 @@ fn start_run(
         if let Some(handler) = on_stdout {
             handler(&state, id, collected);
         }
-        if let Some(log) = state.log().as_mut()
-            && log.id == id
-        {
-            log.push(match status {
-                Some(0) => "finished: ok".to_string(),
-                Some(code) => format!("finished: exit code {code}"),
-                None => "finished: stopped by a signal".to_string(),
-            });
-            log.status = status;
-            log.finished = Some(now());
-        }
+        let line = match status {
+            Some(0) => "finished: ok".to_string(),
+            Some(code) => format!("finished: exit code {code}"),
+            None => "finished: stopped by a signal".to_string(),
+        };
+        finish_run(&state, id, status, line);
     });
     Ok(id)
+}
+
+/// Close run `id`'s log with a last line.
+fn finish_run(state: &State, id: u64, status: Option<i32>, line: String) {
+    if let Some(log) = state.log().as_mut()
+        && log.id == id
+    {
+        log.push(line);
+        log.status = status;
+        log.finished = Some(now());
+    }
 }
 
 /// Stream `pipe` into run `id`'s log line by line, or, with `collect`, into
@@ -889,16 +1096,28 @@ pub(crate) struct Artifact {
     pub test: bool,
 }
 
-/// The binaries in `cargo --message-format=json` output.
-pub(crate) fn parse_artifacts(stdout: &str) -> Vec<Artifact> {
-    stdout
+/// The binaries and the directories of their Rust dylibs from one Cargo build.
+pub(crate) fn parse_artifacts(stdout: &str) -> (Vec<Artifact>, Vec<PathBuf>) {
+    let mut dylib_dirs = Vec::new();
+    let binaries = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|value| value.get("reason").and_then(Value::as_str) == Some("compiler-artifact"))
         .filter_map(|value| {
-            let executable = value.get("executable")?.as_str()?.to_string();
             let target = value.get("target")?;
-            let kind = target.get("kind")?.get(0)?.as_str()?.to_string();
+            let kinds = target.get("kind")?.as_array()?;
+            let Some(executable) = value.get("executable")?.as_str() else {
+                if kinds.iter().any(|kind| kind == "dylib") {
+                    let files = value.get("filenames")?.as_array()?;
+                    for file in files.iter().filter_map(Value::as_str) {
+                        if let Some(dir) = Path::new(file).parent() {
+                            dylib_dirs.push(dir.to_path_buf());
+                        }
+                    }
+                }
+                return None;
+            };
+            let kind = kinds.first()?.as_str()?.to_string();
             let name = target.get("name")?.as_str()?.to_string();
             let test = value.get("profile").and_then(|p| p.get("test")).and_then(Value::as_bool);
             let package = package_name(value.get("package_id")?.as_str()?);
@@ -910,7 +1129,10 @@ pub(crate) fn parse_artifacts(stdout: &str) -> Vec<Artifact> {
                 test: test.unwrap_or(false),
             })
         })
-        .collect()
+        .collect();
+    dylib_dirs.sort();
+    dylib_dirs.dedup();
+    (binaries, dylib_dirs)
 }
 
 /// The package name in a cargo package id: `path+file:///…/name#0.1.0`, or
@@ -923,9 +1145,66 @@ fn package_name(id: &str) -> String {
     }
 }
 
+/// A command that runs a built test binary outside cargo. Proc macro tests link
+/// the standard library dynamically, and a dependency can be a `dylib`, so the
+/// loader needs a library search path, as `cargo test` sets one.
+pub(crate) fn test_binary(executable: &Path, dylib_dirs: &[PathBuf]) -> Command {
+    let variable = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    // Cargo can place dylibs and test binaries in separate target and build directories.
+    let mut paths = dylib_dirs.to_vec();
+    if let Some(dir) = executable.parent() {
+        paths.push(dir.to_path_buf());
+        // Build scripts can put shared libraries in the profile directory.
+        // Tests live in <profile>/deps or, since Cargo 1.100, <profile>/build/<pkg>/<hash>/out.
+        let profile = if dir.ends_with("out") {
+            dir.ancestors().nth(3).filter(|p| p.ends_with("build")).and_then(Path::parent)
+        } else {
+            dir.parent()
+        };
+        paths.extend(profile.map(Path::to_path_buf));
+    }
+    paths.extend(rustc_libdir());
+    match std::env::var_os(variable) {
+        Some(inherited) => paths.extend(std::env::split_paths(&inherited)),
+        // What the loader searches while the variable is not set.
+        None if cfg!(target_os = "macos") => {
+            paths.extend(std::env::var_os("HOME").map(|home| Path::new(&home).join("lib")));
+            paths.extend(["/usr/local/lib", "/usr/lib"].map(PathBuf::from));
+        },
+        None => {},
+    }
+    let mut command = Command::new(executable);
+    if let Ok(paths) = std::env::join_paths(paths) {
+        command.env(variable, paths);
+    }
+    command
+}
+
+/// Where rustc keeps the shared standard library, asked once.
+fn rustc_libdir() -> Option<PathBuf> {
+    static LIBDIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let ask = || {
+        let output = Command::new(std::env::var_os("RUSTC").unwrap_or("rustc".into()))
+            .args(["--print", "target-libdir"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        Some(PathBuf::from(String::from_utf8(output.stdout).ok()?.trim()))
+    };
+    LIBDIR.get_or_init(ask).clone()
+}
+
 /// The tests a test binary lists (`--list --format terse`).
-pub(crate) fn list_tests(executable: &Path) -> io::Result<Vec<String>> {
-    let output = Command::new(executable)
+pub(crate) fn list_tests(executable: &Path, dylib_dirs: &[PathBuf]) -> io::Result<Vec<String>> {
+    let output = test_binary(executable, dylib_dirs)
         .args(["--list", "--format", "terse"])
         .env("RUST_TEST_THREADS", "1")
         .stdin(Stdio::null())
@@ -943,9 +1222,10 @@ fn parse_test_list(stdout: &str) -> Vec<String> {
 fn finish_discovery(state: &Arc<State>, id: u64, stdout: String) {
     let mut entries = Vec::new();
     let mut total = 0usize;
-    for artifact in parse_artifacts(&stdout) {
+    let (artifacts, dylib_dirs) = parse_artifacts(&stdout);
+    for artifact in artifacts {
         let (kind, tests) = if artifact.test {
-            let tests = list_tests(&artifact.executable).unwrap_or_default();
+            let tests = list_tests(&artifact.executable, &dylib_dirs).unwrap_or_default();
             if tests.is_empty() {
                 continue;
             }
@@ -1176,12 +1456,16 @@ mod tests {
 
     /// The reply to `raw` on `stream`: its headers and body.
     fn receive(stream: TcpStream, raw: &str) -> (String, String) {
+        try_receive(stream, raw).unwrap_or_else(|e| panic!("{raw:?}: {e}"))
+    }
+
+    fn try_receive(stream: TcpStream, raw: &str) -> io::Result<(String, String)> {
         // A complete reply ends after Content-Length bytes, even if the socket
         // closes with a reset instead of EOF.
         let mut reader = BufReader::new(stream);
         let mut headers = String::new();
         while !headers.ends_with("\r\n\r\n") {
-            let n = reader.read_line(&mut headers).unwrap_or_else(|e| panic!("{raw:?}: {e}"));
+            let n = reader.read_line(&mut headers)?;
             assert_ne!(n, 0, "incomplete headers for {raw:?}");
         }
         let length = headers
@@ -1191,8 +1475,8 @@ mod tests {
             .parse()
             .unwrap();
         let mut body = vec![0; length];
-        reader.read_exact(&mut body).unwrap_or_else(|e| panic!("body for {raw:?}: {e}"));
-        (headers, String::from_utf8(body).unwrap())
+        reader.read_exact(&mut body)?;
+        Ok((headers, String::from_utf8(body).unwrap()))
     }
 
     fn request(addr: SocketAddr, raw: &str) -> (u16, String) {
@@ -1491,7 +1775,17 @@ mod tests {
             let mut clears = false;
             for ((raw, for_this_server, path, status), stream) in requests.iter().zip(streams) {
                 let expected = if *for_this_server { *status } else { 403 };
-                let (headers, reply) = receive(stream, raw);
+                // Windows can reset a connection, and drop the reply it holds, when many
+                // are open (#85 saw it too). That is the transport, not the answer: send
+                // that request again, alone; every request here can be repeated.
+                let (headers, reply) = try_receive(stream, raw).unwrap_or_else(|e| {
+                    match e.kind() {
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => {
+                            exchange(addr, raw)
+                        },
+                        _ => panic!("batch {batch}: {raw:?}: {e}"),
+                    }
+                });
                 let got: u16 = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
                 assert_eq!(got, expected, "batch {batch}: {raw:?} was answered {reply:?}");
                 assert!(
@@ -1598,6 +1892,9 @@ mod tests {
         assert_eq!(list(this, &[]), [this]);
         assert_eq!(list(this, &["--exact".into(), "--".into()]), [this]);
         assert!(list("serve::tests::run", &["--nocapture".into()]).is_empty());
+        for filter in ["--exact", "--"] {
+            assert!(list("serve::tests::run", &["--skip".into(), filter.into()]).is_empty());
+        }
     }
 
     #[test]
@@ -1704,11 +2001,12 @@ mod tests {
                 break;
             }
             if arg.starts_with('-') && arg != "-" {
-                let takes_value = HARNESS_VALUES.contains(&arg.as_str());
-                reading.harness.push(arg);
-                if takes_value && let Some(value) = it.next() {
-                    reading.harness.push(value);
-                }
+                // An option and its value, as one: `--skip=--exact`.
+                let value = HARNESS_VALUES.contains(&arg.as_str()).then(|| it.next()).flatten();
+                reading.harness.push(match value {
+                    Some(value) => format!("{arg}={value}"),
+                    None => arg,
+                });
             } else {
                 reading.filters.push(arg);
             }
@@ -1770,7 +2068,7 @@ mod tests {
     #[test]
     fn a_run_runs_only_what_it_names() {
         let this = std::env::current_exe().unwrap();
-        let tests = list_tests(&this).unwrap();
+        let tests = list_tests(&this, &[]).unwrap();
         assert!(tests.len() > 1, "{tests:?}");
         let mut g = ephyra::Source::new(84, 0);
         for case in 0..300 {
@@ -1793,12 +2091,18 @@ mod tests {
             if g.int(0u8..8) == 0 {
                 cargo_args.extend(["--manifest-path", "elsewhere/Cargo.toml"].map(String::from));
             }
-            let harness: Vec<String> =
+            let mut harness: Vec<String> =
                 ["--nocapture", "--exact", "--test-threads=1", "--show-output"]
                     .into_iter()
                     .filter(|_| g.int(0u8..3) == 0)
                     .map(String::from)
                     .collect();
+            // An option whose value looks like an option, or like a test.
+            if g.int(0u8..3) == 0 {
+                let value = g.pick(&["--exact", "serve::tests::run"]).to_string();
+                let at = g.int(0..=harness.len());
+                harness.splice(at..at, ["--skip".to_string(), value]);
+            }
             if !harness.is_empty() || g.int(0u8..4) == 0 {
                 cargo_args.push("--".into());
                 cargo_args.extend(harness.iter().cloned());
@@ -1869,13 +2173,18 @@ mod tests {
             let not_exact = |v: &[String]| -> Vec<String> {
                 v.iter().filter(|a| *a != "--exact").cloned().collect()
             };
-            assert_eq!(not_exact(&read.harness), not_exact(split_args(forwarded).0), "{context}");
+            let user_harness = read_command(&[&["test".into(), "--".into()], forwarded].concat());
+            assert_eq!(not_exact(&read.harness), not_exact(&user_harness.harness), "{context}");
             let Some(test) = spec.and_then(|s| s.test) else {
                 assert!(read.filters.is_empty(), "{context}");
                 continue;
             };
             assert!(read.harness.iter().any(|a| a == "--exact"), "{context}");
-            assert_eq!(read.filters, std::slice::from_ref(&test), "{context}");
+            assert_eq!(
+                read.filters,
+                [user_harness.filters, vec![test.clone()]].concat(),
+                "{context}"
+            );
 
             // And the harness itself selects that test, and no other.
             let listed = Command::new(&this)
@@ -1896,8 +2205,13 @@ mod tests {
 
     #[test]
     fn run_environment_routes_every_artifact_through_the_selected_directory() {
-        let options = Options { dir: PathBuf::from("chosen-artifacts"), ..Options::default() };
-        let env: BTreeMap<_, _> = run_env(&options).into_iter().collect();
+        let options = Options {
+            dir: PathBuf::from("chosen-artifacts"),
+            // Exported flags: cargo is not asked for its own.
+            environment: vec![("RUSTFLAGS".into(), String::new())],
+            ..Options::default()
+        };
+        let env: BTreeMap<_, _> = run_env(&options, &|_| ()).into_iter().collect();
         let ends_with = |name: &str, suffix: &str| {
             Path::new(env.get(name).unwrap()).ends_with(Path::new(suffix))
         };
@@ -1906,7 +2220,6 @@ mod tests {
         assert!(ends_with("EPHYRA_OBSERVATIONS", "chosen-artifacts/observations"));
         assert!(ends_with("EPHYRA_COVERAGE_HTML", "chosen-artifacts/coverage"));
         assert!(ends_with("EPHYRA_COVERAGE_TARGETS", "chosen-artifacts/targets.jsonl"));
-        assert!(ends_with("EPHYRA_REGRESSIONS_DIR", "chosen-artifacts/regressions"));
         assert!(ends_with("EPHYRA_PROFRAW_DIR", "chosen-artifacts/profraw"));
     }
 
@@ -1962,7 +2275,7 @@ mod tests {
             "{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///w#ephyra@0.2.0\",\"target\":{\"kind\":[\"example\"],\"name\":\"bst\"},\"profile\":{\"test\":false},\"executable\":\"/w/target/examples/bst\"}\n",
             "{\"reason\":\"build-finished\",\"success\":true}\n",
         );
-        let artifacts = parse_artifacts(stdout);
+        let (artifacts, _) = parse_artifacts(stdout);
         assert_eq!(artifacts.len(), 2);
         assert_eq!(
             artifacts[0],
@@ -1990,7 +2303,15 @@ mod tests {
         let fake = dir.join("fake-cargo.sh");
         fs::write(
             &fake,
-            "#!/bin/sh\n[ \"$1\" = metadata ] && exec cat \"${0%/*}/metadata.json\"\necho \"args: $@\"\necho \"html: $EPHYRA_COVERAGE_HTML\"\necho \"flags: $RUSTFLAGS\" >&2\nsleep 1\nexit 3\n",
+            r#"#!/bin/sh
+[ "$1" = metadata ] && exec cat "${0%/*}/metadata.json"
+cat "${0%/*}/reports.jsonl" >> "$EPHYRA_REPORT_JSON" || exit 1
+echo "args: $@"
+echo "html: $EPHYRA_COVERAGE_HTML"
+echo "flags: $RUSTFLAGS" >&2
+sleep 1
+exit 3
+"#,
         )
         .unwrap();
         fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
@@ -2014,14 +2335,21 @@ mod tests {
         )
         .unwrap();
         let options = Options {
-            dir: dir.clone(),
+            dir: dir.join("artifacts"),
             port: 0,
             cargo: fake.clone(),
             cargo_args: ["--features", "coverage", "--", "--nocapture"].map(String::from).into(),
+            environment: vec![("RUSTFLAGS".into(), String::new())],
             ..Options::default()
         };
         let server = start(options).unwrap();
         let addr = server.addr();
+
+        // Run all tests in a fresh artifact directory, then rerun a property by name.
+        assert_eq!(post(addr, "/api/run", "", "").0, 202);
+        let first = wait_idle(addr);
+        assert_eq!(first["name"], "all tests");
+        assert_eq!(first["status"], 3, "{first}");
 
         assert_eq!(post(addr, "/api/run", "{\"name\":\"old\"}", "").0, 400, "no run spec");
         assert_eq!(post(addr, "/api/run", "{\"name\":\"nope\"}", "").0, 400);
@@ -2034,7 +2362,7 @@ mod tests {
             assert_eq!(refused, (400, json!({ "error": error }).to_string()));
         }
         let (status, body) = post(addr, "/api/run", "{\"name\":\"planted::bst\"}", "");
-        assert_eq!((status, body.as_str()), (202, "{\"id\":1}"));
+        assert_eq!((status, body.as_str()), (202, "{\"id\":2}"));
         assert_eq!(post(addr, "/api/run", "{}", "").0, 409, "one run at a time");
 
         let log = wait_idle(addr);
@@ -2055,9 +2383,7 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("instrument-coverage")), "{lines:?}");
         assert_eq!(lines.last().copied(), Some("finished: exit code 3"));
 
-        // Everything, and an explicit spec, of a package that is new by then.
-        assert_eq!(post(addr, "/api/run", "", "").0, 202);
-        assert_eq!(wait_idle(addr)["name"], "all tests");
+        // Run an explicit spec for a newly added package.
         set_packages(&["ephyra", "p"]);
         let (status, _) = post(
             addr,

@@ -1,0 +1,18 @@
+diff --git a/crates/ephyra-cli/src/serve.rs b/crates/ephyra-cli/src/serve.rs
+index 5bacfc7..2a13002 100644
+--- a/crates/ephyra-cli/src/serve.rs
++++ b/crates/ephyra-cli/src/serve.rs
+@@ -1179,11 +1179,8 @@ pub(crate) fn test_binary(executable: &Path, dylib_dirs: &[PathBuf]) -> Command
+         },
+         None => {},
+     }
+-    let mut command = Command::new(executable);
+-    if let Ok(paths) = std::env::join_paths(paths) {
+-        command.env(variable, paths);
+-    }
+-    command
++    let _ = (variable, paths);
++    Command::new(executable)
+ }
+ 
+ /// Where rustc keeps the shared standard library, asked once.

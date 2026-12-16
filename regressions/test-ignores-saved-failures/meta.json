@@ -1,0 +1,24 @@
+{
+ "id": "test-ignores-saved-failures",
+ "title": "`ephyra test` does not replay the failures `cargo test` saved, and can pass a known failing property",
+ "class": "cli-run",
+ "symptom": "soundness-false-pass",
+ "issue": null,
+ "cause": "The CLI set `EPHYRA_REGRESSIONS_DIR` to `regressions` in its artifact directory for every run. The environment beats the code's setting and the default in each package, so the failures `cargo test` saved were not replayed.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #88",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #88",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:agrees_with_cargo",
+   "name": "ephyra_test_and_check_act_as_cargo_builds_and_runs"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:test_workflow",
+   "name": "saved_failures_stay_where_cargo_test_keeps_them"
+  }
+ ]
+}

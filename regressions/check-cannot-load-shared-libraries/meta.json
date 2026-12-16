@@ -1,0 +1,24 @@
+{
+ "id": "check-cannot-load-shared-libraries",
+ "title": "`ephyra check` cannot run the tests of a proc macro, or of a crate that links a `dylib`",
+ "class": "cli-run",
+ "symptom": "false-failure",
+ "issue": null,
+ "cause": "`ephyra check` lists and runs the test binary itself, without the library search path cargo sets, so a test binary that loads the standard library or a `dylib` dependency dynamically could not start, and its checks failed.",
+ "reported_by": "Bruno Volpato (@bvolpato-dd), #86",
+ "fixed_by": "Bruno Volpato (@bvolpato-dd), #86",
+ "oracles": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:agrees_with_cargo",
+   "name": "ephyra_test_and_check_act_as_cargo_builds_and_runs"
+  }
+ ],
+ "regression": [
+  {
+   "package": "ephyra-cli",
+   "target": "test:check_workflow",
+   "name": "check_runs_the_checks_of_every_library_kind"
+  }
+ ]
+}
