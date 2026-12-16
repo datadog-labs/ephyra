@@ -1456,12 +1456,16 @@ mod tests {
 
     /// The reply to `raw` on `stream`: its headers and body.
     fn receive(stream: TcpStream, raw: &str) -> (String, String) {
+        try_receive(stream, raw).unwrap_or_else(|e| panic!("{raw:?}: {e}"))
+    }
+
+    fn try_receive(stream: TcpStream, raw: &str) -> io::Result<(String, String)> {
         // A complete reply ends after Content-Length bytes, even if the socket
         // closes with a reset instead of EOF.
         let mut reader = BufReader::new(stream);
         let mut headers = String::new();
         while !headers.ends_with("\r\n\r\n") {
-            let n = reader.read_line(&mut headers).unwrap_or_else(|e| panic!("{raw:?}: {e}"));
+            let n = reader.read_line(&mut headers)?;
             assert_ne!(n, 0, "incomplete headers for {raw:?}");
         }
         let length = headers
@@ -1471,8 +1475,8 @@ mod tests {
             .parse()
             .unwrap();
         let mut body = vec![0; length];
-        reader.read_exact(&mut body).unwrap_or_else(|e| panic!("body for {raw:?}: {e}"));
-        (headers, String::from_utf8(body).unwrap())
+        reader.read_exact(&mut body)?;
+        Ok((headers, String::from_utf8(body).unwrap()))
     }
 
     fn request(addr: SocketAddr, raw: &str) -> (u16, String) {
@@ -1771,7 +1775,17 @@ mod tests {
             let mut clears = false;
             for ((raw, for_this_server, path, status), stream) in requests.iter().zip(streams) {
                 let expected = if *for_this_server { *status } else { 403 };
-                let (headers, reply) = receive(stream, raw);
+                // Windows can reset a connection, and drop the reply it holds, when many
+                // are open (#85 saw it too). That is the transport, not the answer: send
+                // that request again, alone; every request here can be repeated.
+                let (headers, reply) = try_receive(stream, raw).unwrap_or_else(|e| {
+                    match e.kind() {
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => {
+                            exchange(addr, raw)
+                        },
+                        _ => panic!("batch {batch}: {raw:?}: {e}"),
+                    }
+                });
                 let got: u16 = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
                 assert_eq!(got, expected, "batch {batch}: {raw:?} was answered {reply:?}");
                 assert!(
