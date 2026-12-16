@@ -7,6 +7,16 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ### Changed
 
+- Larger defaults: `Config::tests` is 100 000 (was 10 000), `target.tests`
+  is 100 000 (was 256), and so are the checks behind `ephyra check` (`--tests`,
+  and the generated `__ephyra_check_*` tests, were 10 000). A run stops at a
+  default time budget of one minute (`budget_ms`, was none), which now bounds
+  the targeted phase as well as the random phase and the shipped loops: once
+  it is spent no phase tests another input, so a slow random phase can leave
+  the targeted phase no time.
+  `EPHYRA_BUDGET_MS=none` turns the budget off, and the `reproduce:` line of a
+  failure found by mutation says so, since a rerun from its seed has to reach
+  the same iteration.
 - `gens::one_of` and `gens::frequency` are combinators, like `map`: a value
   does not say which alternative produced it, so a choice has no shrinker,
   and mutation generates a fresh value from a fresh choice. They used to run

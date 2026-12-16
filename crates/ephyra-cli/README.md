@@ -78,8 +78,8 @@ with the predicate it names, and then builds each test target once and runs
 every check test (or those of the functions named on the command line) with
 the same artifact routing and instrumentation as `ephyra test`.
 
-A check is a full ephyra run over thousands of inputs (10,000 unless
-`--tests N`), with a report, coverage page and a shrunk counterexample on
+A check is a full ephyra run over many inputs (100,000 unless `--tests N`,
+within ephyra's default one-minute time budget), with a report, coverage page and a shrunk counterexample on
 failure. For every input:
 
 - a generator's value satisfies its predicate; a strategy's value may be

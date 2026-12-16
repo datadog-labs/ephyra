@@ -89,7 +89,9 @@ impl fmt::Display for Report {
                     None => {
                         writeln!(
                             f,
-                            "  reproduce: EPHYRA_SEED={} (found by mutation)",
+                            // A rerun from the seed has to reach the same iteration,
+                            // which a time budget can cut short.
+                            "  reproduce: EPHYRA_SEED={} EPHYRA_BUDGET_MS=none (found by mutation)",
                             failure.seed
                         )?
                     },
@@ -324,7 +326,13 @@ fn write_failures(f: &mut fmt::Formatter<'_>, report: &Report) -> fmt::Result {
         }
         match failure.replay {
             Some(point) => writeln!(f, "    reproduce: EPHYRA_REPLAY={point}")?,
-            None => writeln!(f, "    reproduce: EPHYRA_SEED={} (found by mutation)", failure.seed)?,
+            None => {
+                writeln!(
+                    f,
+                    "    reproduce: EPHYRA_SEED={} EPHYRA_BUDGET_MS=none (found by mutation)",
+                    failure.seed
+                )?
+            },
         }
     }
     Ok(())

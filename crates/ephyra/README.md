@@ -59,7 +59,7 @@ minute, and their correctness is a property the library checks for you.
 - **Everything is reproducible.** A generated failure is `seed:iteration`;
   `EPHYRA_REPLAY` regenerates it without searching, as long as the
   generator and its settings are unchanged. A failure found by mutation
-  reproduces from the run's seed. Failures are remembered in a regressions
+  reproduces from the run's seed, with the time budget off. Failures are remembered in a regressions
   file, those found by mutation with the mutations that made them, which is
   replayed first next time and flags entries whose generator has changed.
 - **Everything is configurable and machine-readable.** Every setting is a

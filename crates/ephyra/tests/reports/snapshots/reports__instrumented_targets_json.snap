@@ -6,16 +6,16 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
   "name": "classify_targets",
   "status": "Passed",
   "seed": 24301,
-  "tests": 456,
-  "unique_tests": 169,
+  "tests": 100200,
+  "unique_tests": 201,
   "discarded": 0,
-  "iterations": 456,
+  "iterations": 100200,
   "stopped_by_budget": false,
   "max_size": 100,
   "duration": "[duration]",
   "gen_time": "[duration]",
   "prop_time": "[duration]",
-  "distinct_inputs_ratio": 0.3706140350877193,
+  "distinct_inputs_ratio": 0.0020059880239520957,
   "distinct_growth": {
     "points": [
       [
@@ -693,6 +693,134 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
       [
         454,
         169
+      ],
+      [
+        471,
+        170
+      ],
+      [
+        473,
+        171
+      ],
+      [
+        475,
+        172
+      ],
+      [
+        483,
+        173
+      ],
+      [
+        487,
+        174
+      ],
+      [
+        491,
+        175
+      ],
+      [
+        502,
+        176
+      ],
+      [
+        520,
+        177
+      ],
+      [
+        530,
+        178
+      ],
+      [
+        541,
+        179
+      ],
+      [
+        605,
+        180
+      ],
+      [
+        609,
+        181
+      ],
+      [
+        614,
+        182
+      ],
+      [
+        659,
+        183
+      ],
+      [
+        667,
+        184
+      ],
+      [
+        675,
+        185
+      ],
+      [
+        691,
+        186
+      ],
+      [
+        705,
+        187
+      ],
+      [
+        739,
+        188
+      ],
+      [
+        743,
+        189
+      ],
+      [
+        759,
+        190
+      ],
+      [
+        760,
+        191
+      ],
+      [
+        769,
+        192
+      ],
+      [
+        797,
+        193
+      ],
+      [
+        826,
+        194
+      ],
+      [
+        865,
+        195
+      ],
+      [
+        892,
+        196
+      ],
+      [
+        1016,
+        197
+      ],
+      [
+        1031,
+        198
+      ],
+      [
+        1424,
+        199
+      ],
+      [
+        1541,
+        200
+      ],
+      [
+        2059,
+        201
       ]
     ]
   },
@@ -718,28 +846,28 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
       "iteration": 0
     },
     {
-      "debug": "68",
+      "debug": "-65",
       "origin": "mutation",
-      "size": 8,
-      "iteration": 255
+      "size": 16,
+      "iteration": 65535
     },
     {
-      "debug": "-85",
+      "debug": "-11",
       "origin": "mutation",
-      "size": 7,
-      "iteration": 253
+      "size": 16,
+      "iteration": 86237
     },
     {
-      "debug": "65",
+      "debug": "76",
       "origin": "mutation",
-      "size": 8,
-      "iteration": 372
+      "size": 16,
+      "iteration": 78475
     },
     {
-      "debug": "30",
-      "origin": "mutation",
-      "size": 8,
-      "iteration": 426
+      "debug": "35",
+      "origin": "explore",
+      "size": 15,
+      "iteration": 62666
     }
   ],
   "failure": null,
@@ -753,7 +881,7 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
   },
   "target": {
     "scored": false,
-    "iterations": 256,
+    "iterations": 100000,
     "improvements": 1,
     "best_score": 0.0,
     "best_debug": "-80"
@@ -764,7 +892,7 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
     "functions_total": 3,
     "counters_hit": 5,
     "counters_total": 5,
-    "inputs": 456,
+    "inputs": 100200,
     "novel_inputs": 3,
     "last_novelty_at": 5,
     "unreached": [
@@ -799,7 +927,7 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
         ],
         "hits": 0,
         "first_hit_at": null,
-        "function_inputs": 456
+        "function_inputs": 100200
       },
       {
         "target": {
@@ -810,9 +938,9 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
         "functions": [
           "reports::planted::classify"
         ],
-        "hits": 456,
+        "hits": 100200,
         "first_hit_at": 1,
-        "function_inputs": 456
+        "function_inputs": 100200
       },
       {
         "target": {
@@ -848,13 +976,21 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
     "5": 32,
     "6": 64,
     "7": 128,
-    "8": 201
+    "8": 256,
+    "9": 512,
+    "10": 1024,
+    "11": 2048,
+    "12": 4096,
+    "13": 8192,
+    "14": 16384,
+    "15": 32768,
+    "16": 34665
   },
   "discard_reasons": {},
   "health": [
     {
       "kind": "coverage_target_missed",
-      "message": "target tests/reports/planted.rs:14 was never reached: `reports::planted::classify` was entered by 456 inputs that took other branches"
+      "message": "target tests/reports/planted.rs:14 was never reached: `reports::planted::classify` was entered by 100200 inputs that took other branches"
     },
     {
       "kind": "coverage_target_missed",
@@ -862,7 +998,7 @@ expression: "serde_json::to_string_pretty(&report).expect(\"report serializes\")
     },
     {
       "kind": "low_distinct_inputs",
-      "message": "only 37% of generated inputs were distinct and the last new one appeared at input 454; the generator's space is small or max_size (100) is too low"
+      "message": "only 0% of generated inputs were distinct and the last new one appeared at input 2059; the generator's space is small or max_size (100) is too low"
     }
   ]
 }
