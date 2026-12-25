@@ -5,6 +5,8 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-25
+
 ### Changed
 
 - Larger defaults: `Config::tests` is 100 000 (was 10 000), `target.tests`
