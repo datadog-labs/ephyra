@@ -36,7 +36,7 @@ Ephyra tests until we find any bugs; validate, triage, and notify me.
 
 ```toml
 [dev-dependencies]
-ephyra = "0.0.1"
+ephyra = "0.0.2"
 ```
 
 Write a property as a test:
