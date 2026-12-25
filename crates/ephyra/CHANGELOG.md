@@ -5,6 +5,12 @@ All notable changes to `ephyra` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The coverage grid page opens when a sample, a covered source line or the
+  property's name contains `<!--` and then `<script>`. An HTML parser did not
+  end the page's data element there, and the page stayed empty (#124).
+
 ## [0.0.2] - 2026-12-25
 
 ### Changed

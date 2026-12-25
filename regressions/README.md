@@ -75,6 +75,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`silent-passing-report`](silent-passing-report) | | report-visibility | Bruno Volpato | Bruno Volpato (#82) |
 | [`uncalled-functions-not-reported`](uncalled-functions-not-reported) | | coverage-reach | Bruno Volpato | Bruno Volpato (#80) |
 | [`windows-counters-misaligned`](windows-counters-misaligned) | | coverage-counts | Bruno Volpato | Bruno Volpato (#79) |
+| [`grid-data-element-left-open`](grid-data-element-left-open) | #124 | coverage-page | David R. MacIver | and910805 |
 | [`check-ignores-imported-attributes`](check-ignores-imported-attributes) | #125 | cli-index | David R. MacIver | lupodevelop (#155) |
 | [`check-misses-extern-crate-aliases`](check-misses-extern-crate-aliases) | | cli-index | (review of #155) | |
 | [`check-misses-relative-paths`](check-misses-relative-paths) | | cli-index | (review of #155) | |
@@ -115,10 +116,12 @@ These properties catch the injected bugs.
 - [`each_setting_uses_the_last_layer_that_names_it`](../crates/ephyra/tests/config_contract.rs) catches `config-file-resets-omitted-fields`: every setting takes the value of the last layer (code, `EPHYRA_CONFIG`, `EPHYRA_*`) that names it.
 - [`moving_config_preserves_the_expansion`](../crates/ephyra-macros/src/lib.rs) catches `settings-before-config-ignored`, the same contract for the macro's layer: over every order of the arguments, `#[ephyra::test]` applies its settings over `config` in the order written.
 - [`what_coverage_says_is_true`](../crates/ephyra/tests/coverage.rs) catches the `coverage-*`
-  rows: each function's counter reads the number of times it ran, and a
+  rows: each function's counter reads the number of times it ran, a
   run reports exactly the functions its inputs did not call as never reached, including
-  ones without counters. `windows-counters-misaligned` shows only on Windows (`"os":
-  "windows"`); the Windows leg of the regressions workflow runs it.
+  ones without counters, and an HTML parser reads the run's name, sample and source back
+  from the grid page, whatever markup the name and the sample hold.
+  `windows-counters-misaligned` shows only on Windows (`"os": "windows"`); the Windows leg
+  of the regressions workflow runs it.
 - [`check_finds_every_spelling_of_the_attributes`](../crates/ephyra-cli/src/index.rs) catches
   the `cli-index` rows: over drawn crates whose functions spell the attributes every way Rust
   allows (and decoys that are another crate's), `ephyra check` indexes exactly ephyra's, and
@@ -161,7 +164,7 @@ These properties catch the injected bugs.
 |---|---|
 | `id` | the directory's name: what went wrong, in a few words |
 | `title` | one line, as an issue title |
-| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, `report-histogram`, `report-visibility`, `coverage-counts`, `coverage-reach`, `cli-index`, `macro-hygiene`, `visualize-run`, `visualize-origin`, `cli-run`, ... |
+| `class` | the contract the bug breaks, shared by its siblings: `generator-domain`, `generator-spread`, `shrink-support`, `shrink-progress`, `shrink-termination`, `replay-isolation`, `replay-fidelity`, `replay-durability`, `verdict-return-value`, `verdict-evidence`, `verdict-discard`, `verdict-termination`, `verdict-time`, `report-message`, `report-failure-kept`, `report-replay`, `report-counterexample`, `report-survives`, `report-histogram`, `report-visibility`, `coverage-counts`, `coverage-reach`, `coverage-page`, `cli-index`, `macro-hygiene`, `visualize-run`, `visualize-origin`, `cli-run`, ... |
 | `symptom` | `wrong-result`, `soundness-false-pass`, `false-failure`, `crash`, `non-termination`, `data-loss`, `security`, ... |
 | `issue` | the GitHub issue, if there is one |
 | `cause` | the root cause, in a sentence |

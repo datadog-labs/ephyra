@@ -60,8 +60,8 @@ A bug fix comes with two tests and a record:
    #113, a discarded replay reported as a pass, a panic that escaped shrinking, an
    irreproducible mutation check and a mean outside its range); and
    [`crates/ephyra/tests/coverage.rs`](crates/ephyra/tests/coverage.rs), "what coverage
-   says is true", catches two coverage bugs (counters misread on Windows, and functions
-   nothing calls missing from the report); and
+   says is true", catches three coverage bugs (counters misread on Windows, functions
+   nothing calls missing from the report, and #124); and
    [`crates/ephyra-cli/src/index.rs`](crates/ephyra-cli/src/index.rs), "check finds every
    spelling of the attributes", catches four (#125, and `extern crate`, relative paths and
    globs it missed); and

@@ -1,0 +1,14 @@
+diff --git a/crates/ephyra/src/coverage/grid.rs b/crates/ephyra/src/coverage/grid.rs
+--- a/crates/ephyra/src/coverage/grid.rs
++++ b/crates/ephyra/src/coverage/grid.rs
+@@ -178,9 +178,7 @@ impl Grid {
+             "targets": targets_json,
+             "samples": samples.iter().map(|(debug, origin, size)| json!({"debug": debug, "origin": origin, "size": size})).collect::<Vec<_>>(),
+         });
+-        // JSON has `<` only inside strings. Escaped, the data cannot end its script element,
+-        // nor open a comment and another script in it.
+-        let payload = data.to_string().replace('<', "\\u003c");
++        let payload = data.to_string().replace("</", "<\\/");
+         include_str!("grid.html").replacen("__EPHYRA_DATA__", &payload, 1).replacen(
+             "<title>ephyra coverage</title>",
+             &format!("<title>ephyra coverage: {}</title>", escape(facts.property)),
