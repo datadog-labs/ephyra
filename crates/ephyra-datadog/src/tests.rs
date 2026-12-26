@@ -247,14 +247,11 @@ fn a_max_packet_above_the_udp_limit_still_delivers_every_value() {
         .only(|name| name == "dd-max-packet-65536")
         .max_packet(65_536)
         .install();
-    let report = check(
-        &config("dd-max-packet-65536").tests(5000),
-        gens::f64_range(0.0..=1.0),
-        |x: f64| {
+    let report =
+        check(&config("dd-max-packet-65536").tests(5000), gens::f64_range(0.0..=1.0), |x: f64| {
             ephyra::feature("x", x);
             TestResult::check(true, "")
-        },
-    );
+        });
     let (metrics, _) = agent.received();
     let problems: Vec<&str> = report.health.iter().map(|h| h.message.as_str()).collect();
     assert_eq!(values(&metrics, "ephyra.feature", &[]) as u64, report.tests, "{problems:?}");
