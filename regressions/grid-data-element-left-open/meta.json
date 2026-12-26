@@ -1,0 +1,26 @@
+{
+ "id": "grid-data-element-left-open",
+ "title": "A sample or source line with `<!--<script>` leaves the grid page's data element open",
+ "class": "coverage-page",
+ "symptom": "missing-output",
+ "issue": 124,
+ "cause": "The JSON embedded in the page escaped only `</`. After `<!--`, an HTML parser takes `<script>` as an inner script that the next `</script>` ends, so the data element did not end at its own end tag and took the page's script with it.",
+ "reported_by": "David R. MacIver (@DRMacIver), found by an LLM writing tests",
+ "fixed_by": "and910805 (@and910805)",
+ "oracles": [
+  {
+   "target": "test:coverage",
+   "name": "what_coverage_says_is_true",
+   "features": "coverage",
+   "instrumented": true
+  }
+ ],
+ "regression": [
+  {
+   "target": "test:coverage",
+   "name": "a_sample_that_opens_a_comment_and_a_script_stays_in_the_grids_data",
+   "features": "coverage",
+   "instrumented": true
+  }
+ ]
+}

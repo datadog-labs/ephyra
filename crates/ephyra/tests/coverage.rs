@@ -14,7 +14,10 @@
 //! 2. a run whose inputs call only some of them reports, of [`subjects`], exactly the
 //!    others and the functions nothing ever calls as never reached: a function without
 //!    counters still counts (#80);
-//! 3. it counts every subject as selected and the ones the inputs called as reached.
+//! 3. it counts every subject as selected and the ones the inputs called as reached;
+//! 4. the grid page holds the run's data whatever text is in it: the element that carries
+//!    it, ended where an HTML parser ends it, is JSON with the property's name, the sample
+//!    and this file's lines (#124).
 //!
 //! See CONTRIBUTING.md, "Bugs: a property for the class, and a regression entry".
 
@@ -185,6 +188,82 @@ fn reach_is_true(g: &mut Source) -> Result<(), String> {
     Ok(())
 }
 
+/// What a name, a sample or a source line can hold that means something to an HTML parser
+/// inside a `<script>` element. The page embeds this file too, so the order matters: no
+/// script tag follows an open comment here, and the drawn text decides each case.
+const MARKUP: &[&str] =
+    &["<script>", "<script ", "</script>", "<", "/", "!", "-", ">", "\\", "\"", "x", "<!--", "-->"];
+
+/// The content of a `<script>` element, given the page from its start on, as an HTML parser
+/// reads it: in a comment, a script's start tag takes the next end tag for itself. `None`
+/// when no end tag is left for the element.
+fn script_content(page: &str) -> Option<&str> {
+    let lower = page.to_ascii_lowercase();
+    let tag = |rest: &str, name: &str| {
+        rest.strip_prefix(name).is_some_and(|rest| {
+            rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        })
+    };
+    let (mut comment, mut nested) = (false, false);
+    for (i, _) in lower.match_indices(['<', '-']) {
+        let rest = &lower[i..];
+        if tag(rest, "</script") {
+            if !nested {
+                return Some(&page[..i]);
+            }
+            nested = false;
+        } else if comment && tag(rest, "<script") {
+            nested = true;
+        } else if rest.starts_with("<!--") {
+            comment = true;
+        } else if rest.starts_with("-->") {
+            (comment, nested) = (false, false);
+        }
+    }
+    None
+}
+
+/// The data in the grid page of a run named `text` whose only sample is `text`.
+fn grid_data(text: &str) -> Result<serde_json::Value, String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut config = Config::default().tests(1).seed(1).name(text).no_regressions();
+    config.coverage.filter = MODULE.to_string();
+    config.coverage.html = Some(dir.path().to_path_buf());
+    let report = check(&config, gens::constant(text.to_string()), |_| subjects::f0(1) == 31);
+    let path = report.coverage_html.as_ref().ok_or("instrumented, but no grid page")?;
+    let page = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let (_, rest) = page
+        .split_once("<script id=\"data\" type=\"application/json\">")
+        .ok_or("the page has no data element")?;
+    let content =
+        script_content(rest).ok_or_else(|| format!("{text:?} leaves the data element open"))?;
+    serde_json::from_str(content)
+        .map_err(|e| format!("with {text:?} the data element is not JSON: {e}"))
+}
+
+/// Clause 4: the grid page holds the run's data, whatever text is in it.
+fn grid_page_is_whole(g: &mut Source) -> Result<(), String> {
+    let text: String = (0..g.int(0usize..=12)).map(|_| *g.pick(MARKUP)).collect();
+    let data = grid_data(&text)?;
+    let source: Vec<&str> = include_str!("coverage.rs").lines().collect();
+    let files = data["files"].as_array().ok_or("no files")?;
+    if data["property"] != text
+        || data["samples"][0]["debug"] != format!("{text:?}")
+        || !files.iter().any(|file| file["source"] == serde_json::json!(source))
+    {
+        return Err(format!("the page changed the name, the sample or the source: {text:?}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sample_that_opens_a_comment_and_a_script_stays_in_the_grids_data() {
+    // Spelled in two steps because the page embeds this file.
+    let sample = "<?--<script>".replace('?', "!");
+    let data = grid_data(&sample).unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(data["samples"][0]["debug"], format!("{sample:?}"));
+}
+
 #[test]
 fn what_coverage_says_is_true() {
     let mut g = Source::new(79, 0);
@@ -193,6 +272,9 @@ fn what_coverage_says_is_true() {
             panic!("case {i}: {why}");
         }
         if let Err(why) = reach_is_true(&mut g) {
+            panic!("case {i}: {why}");
+        }
+        if let Err(why) = grid_page_is_whole(&mut g) {
             panic!("case {i}: {why}");
         }
     }
