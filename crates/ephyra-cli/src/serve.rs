@@ -517,7 +517,6 @@ fn handle(stream: TcpStream, state: &Arc<State>) -> io::Result<()> {
             let name = &path["/grid/".len()..];
             let safe = !name.is_empty()
                 && !name.contains(['/', '\\'])
-                && !name.contains("..")
                 && name.ends_with(".html");
             match safe.then(|| fs::read(state.dir().join("coverage").join(name))) {
                 Some(Ok(page)) => respond(&mut stream, 200, "text/html; charset=utf-8", &page),
@@ -1515,6 +1514,24 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("coverage")).unwrap();
         dir
+    }
+
+    #[test]
+    fn serves_listed_page_with_double_dot_in_name() {
+        let dir = temp_dir("double-dot");
+        let page = dir.join("coverage").join("sum_0..n.html");
+        fs::write(&page, "<html>two dots</html>").unwrap();
+        let report = json!({ "name": "sum 0..n", "status": "Passed", "coverage_html": page });
+        fs::write(dir.join("reports.jsonl"), format!("{report}\n")).unwrap();
+        let server = start(Options { dir: dir.clone(), port: 0, ..Options::default() }).unwrap();
+        let addr = server.addr();
+        let (_, state) = request(addr, "GET /api/state HTTP/1.1\r\n\r\n");
+        let state: Value = serde_json::from_str(&state).unwrap();
+        let url = state["pages"][0]["page"].as_str().unwrap().to_string();
+        let (status, body) = request(addr, &format!("GET {url} HTTP/1.1\r\n\r\n"));
+        server.stop();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!((status, body.as_str()), (200, "<html>two dots</html>"), "GET {url}");
     }
 
     #[test]
