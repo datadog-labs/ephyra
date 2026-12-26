@@ -188,8 +188,10 @@ impl Datadog {
 
     /// The largest datagram to send (default 1 432 bytes, which fits an
     /// Ethernet frame; the agent accepts up to its `dogstatsd_buffer_size`).
+    /// Larger values are capped at 65 507 bytes, the most a UDP datagram
+    /// over IPv4 can carry.
     pub fn max_packet(mut self, bytes: usize) -> Self {
-        self.max_packet = bytes;
+        self.max_packet = bytes.min(MAX_UDP_PAYLOAD);
         self
     }
 
@@ -205,6 +207,9 @@ impl Datadog {
         ephyra::sink::install(self);
     }
 }
+
+/// The largest UDP payload over IPv4: 65 535 minus the IP and UDP headers.
+const MAX_UDP_PAYLOAD: usize = 65_507;
 
 fn resolve(addr: &str) -> Result<SocketAddr, String> {
     match addr.to_socket_addrs() {
