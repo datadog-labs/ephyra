@@ -94,6 +94,7 @@ touched and uncommitted changes are tested as they are. It builds in
 | [`test-ignores-saved-failures`](test-ignores-saved-failures) | | cli-run | Bruno Volpato | Bruno Volpato (#88) |
 | [`test-hides-configured-rustflags`](test-hides-configured-rustflags) | | cli-run | Bruno Volpato | Bruno Volpato (#89) |
 | [`test-encoded-rustflags-drop-coverage`](test-encoded-rustflags-drop-coverage) | | cli-run | Bruno Volpato | Bruno Volpato (#89) |
+| [`event-literal-backslash-n-becomes-a-line-break`](event-literal-backslash-n-becomes-a-line-break) | #131 | datadog-event | David R. MacIver | tanlei888 |
 
 These properties catch the injected bugs.
 
@@ -148,6 +149,11 @@ These properties catch the injected bugs.
   cases are enumerated rather than drawn: a pairwise covering array (29 cases), in which no
   value hides another knob's effect.
 - [`passing_output_follows_harness_flags`](../crates/ephyra/tests/passing_report.rs) catches `silent-passing-report`: in every capture mode of the Rust test harness, a passing test shows its report on request and its warnings always.
+- [`events_round_trip_through_the_agents_decoding`](../crates/ephyra-datadog/src/statsd.rs)
+  catches the `datadog-event` row: over drawn titles and texts built from the characters
+  event escaping cares about, decoding an event as the agent does gives the title and text
+  back, up to the zero-width spaces that keep a literal `\n` from being read as a line
+  break.
 
 ## An entry
 

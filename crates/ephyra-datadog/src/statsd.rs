@@ -92,7 +92,12 @@ pub(crate) enum AlertType {
 
 /// A DogStatsD event line.
 pub(crate) fn event(title: &str, text: &str, alert: AlertType, tags: &[&str]) -> String {
-    let escape = |s: &str| s.replace('\n', "\\n");
+    // The agent turns every `\n` (backslash, n) back into a newline and has
+    // no escape for a literal backslash, so a literal `\n` in the title or
+    // text — a counterexample that prints as `"ax\nb"`, say — would arrive
+    // as a line break. A zero-width space between the two keeps them apart
+    // on the wire and is invisible where the event is read.
+    let escape = |s: &str| s.replace("\\n", "\\\u{200b}n").replace('\n', "\\n");
     let (title, text) = (escape(title), escape(text));
     let alert = match alert {
         AlertType::Error => "error",
@@ -185,5 +190,63 @@ mod tests {
     fn events_count_escaped_bytes() {
         let line = event("ephyra: p failed", "a\nb", AlertType::Error, &["property:p"]);
         assert_eq!(line, "_e{16,4}:ephyra: p failed|a\\nb|t:error|#property:p");
+    }
+
+    /// An event's title and text as the agent reads them back: the byte
+    /// lengths frame the fields, then every `\n` (backslash, n) becomes a
+    /// newline. The agent has no escape for a literal backslash.
+    fn decoded(line: &str) -> (String, String) {
+        let rest = line.strip_prefix("_e{").unwrap();
+        let (lens, rest) = rest.split_once("}:").unwrap();
+        let (a, b) = lens.split_once(',').unwrap();
+        let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+        let title = &rest[..a];
+        let text = &rest[a + 1..a + 1 + b];
+        (title.replace("\\n", "\n"), text.replace("\\n", "\n"))
+    }
+
+    #[test]
+    fn literal_backslash_n_in_an_event_is_not_a_line_break() {
+        // #131: the counterexample `"ax\nb"` prints with a backslash and an
+        // n; the agent must not read that pair back as a newline.
+        let line = event("ephyra: p failed", "counterexample: \"ax\\nb\"", AlertType::Error, &[]);
+        let (_, text) = decoded(&line);
+        assert_eq!(text.replace('\u{200b}', ""), "counterexample: \"ax\\nb\"");
+        assert!(!text.contains('\n'), "{text:?}");
+    }
+
+    #[test]
+    fn events_round_trip_through_the_agents_decoding() {
+        // Whatever the title and text hold, the agent's decoding gives them
+        // back, up to the zero-width spaces that keep a literal `\n` from
+        // being read as a line break (the protocol has no backslash escape).
+        use ephyra::{
+            Config,
+            GenExt as _,
+            check,
+            gens,
+        };
+        let piece = || {
+            gens::one_of(vec![
+                gens::constant('a').boxed(),
+                gens::constant('n').boxed(),
+                gens::constant('\\').boxed(),
+                gens::constant('\n').boxed(),
+                gens::constant('|').boxed(),
+                gens::constant(' ').boxed(),
+            ])
+        };
+        let text = || gens::string_len(piece(), ..=24);
+        let report = check(
+            &Config::default().seed(131).tests(500).no_regressions(),
+            (text(), text()),
+            |(title, text): (String, String)| {
+                let line = event(&title, &text, AlertType::Warning, &[]);
+                let (got_title, got_text) = decoded(&line);
+                got_title.replace('\u{200b}', "") == title
+                    && got_text.replace('\u{200b}', "") == text
+            },
+        );
+        assert!(report.passed(), "{report}");
     }
 }

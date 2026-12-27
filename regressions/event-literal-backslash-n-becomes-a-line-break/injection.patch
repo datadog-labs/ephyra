@@ -1,0 +1,17 @@
+diff --git a/crates/ephyra-datadog/src/statsd.rs b/crates/ephyra-datadog/src/statsd.rs
+--- a/crates/ephyra-datadog/src/statsd.rs
++++ b/crates/ephyra-datadog/src/statsd.rs
+@@ -92,12 +92,7 @@ pub(crate) enum AlertType {
+ 
+ /// A DogStatsD event line.
+ pub(crate) fn event(title: &str, text: &str, alert: AlertType, tags: &[&str]) -> String {
+-    // The agent turns every `\n` (backslash, n) back into a newline and has
+-    // no escape for a literal backslash, so a literal `\n` in the title or
+-    // text — a counterexample that prints as `"ax\nb"`, say — would arrive
+-    // as a line break. A zero-width space between the two keeps them apart
+-    // on the wire and is invisible where the event is read.
+-    let escape = |s: &str| s.replace("\\n", "\\\u{200b}n").replace('\n', "\\n");
++    let escape = |s: &str| s.replace('\n', "\\n");
+     let (title, text) = (escape(title), escape(text));
+     let alert = match alert {
+         AlertType::Error => "error",

@@ -1,0 +1,24 @@
+{
+ "cause": "Event escaping turned newlines into `\\n` but left a literal backslash-n as it was, and the agent decodes every `\\n` pair to a newline, so a counterexample printing as `\"ax\\nb\"` arrived on two lines.",
+ "class": "datadog-event",
+ "fixed_by": "tanlei888",
+ "id": "event-literal-backslash-n-becomes-a-line-break",
+ "issue": 131,
+ "oracles": [
+  {
+   "name": "statsd::tests::events_round_trip_through_the_agents_decoding",
+   "package": "ephyra-datadog",
+   "target": "lib"
+  }
+ ],
+ "regression": [
+  {
+   "name": "statsd::tests::literal_backslash_n_in_an_event_is_not_a_line_break",
+   "package": "ephyra-datadog",
+   "target": "lib"
+  }
+ ],
+ "reported_by": "David R. MacIver (@DRMacIver), #131",
+ "symptom": "wrong-output",
+ "title": "A literal `\\n` in an event's title or text reaches the agent as a line break"
+}
