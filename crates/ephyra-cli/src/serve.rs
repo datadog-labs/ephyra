@@ -874,7 +874,7 @@ fn configured_rustflags(
         .ok()?;
     let stdout = cargo.stdout.take()?;
     let messages = thread::spawn(move || io::read_to_string(stdout));
-    for line in BufReader::new(cargo.stderr.take()?).lines().map_while(Result::ok) {
+    for line in lossy_lines(cargo.stderr.take()?) {
         if line.contains("waiting for file lock") {
             say(line);
         }
@@ -1041,6 +1041,28 @@ fn finish_run(state: &State, id: u64, status: Option<i32>, line: String) {
     }
 }
 
+/// The lines of `pipe`, with bytes that are not UTF-8 replaced by U+FFFD, until
+/// it closes or fails. A line that is not UTF-8 must not end the stream: the
+/// child would then write to a closed pipe and be killed by a signal.
+fn lossy_lines(pipe: impl Read) -> impl Iterator<Item = String> {
+    let mut reader = BufReader::new(pipe);
+    std::iter::from_fn(move || {
+        let mut bytes = Vec::new();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                if bytes.ends_with(b"\n") {
+                    bytes.pop();
+                    if bytes.ends_with(b"\r") {
+                        bytes.pop();
+                    }
+                }
+                Some(String::from_utf8_lossy(&bytes).into_owned())
+            }
+        }
+    })
+}
+
 /// Stream `pipe` into run `id`'s log line by line, or, with `collect`, into
 /// the string the thread returns.
 fn pump(
@@ -1053,7 +1075,7 @@ fn pump(
     thread::spawn(move || {
         let mut collected = String::new();
         if let Some(pipe) = pipe {
-            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            for line in lossy_lines(pipe) {
                 if collect {
                     collected.push_str(&line);
                     collected.push('\n');
